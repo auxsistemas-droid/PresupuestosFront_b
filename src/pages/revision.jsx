@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import Swal from "sweetalert2";
 import api from "../api/axios";
-
+import { Button } from "@/components/ui/button";
 /* =====================================================================
    CONSTANTES
    ===================================================================== */
@@ -468,6 +468,9 @@ function Revision() {
   const [comentario, setComentario] = useState("");
   const [guardando, setGuardando] = useState(false);
 
+  const [periodos, setPeriodos] = useState([]);
+  const [filtroPeriodo, setFiltroPeriodo] = useState("");
+
   /* ---------- Carga de datos ---------- */
 
   const cargarPresupuestos = async () => {
@@ -478,11 +481,14 @@ function Revision() {
   useEffect(() => {
     const cargarInicial = async () => {
       try {
-        const [, resCategorias] = await Promise.all([
+        const [, resCategorias, resPeriodos] = await Promise.all([
           cargarPresupuestos(),
           api.get("/categoria-gasto"),
+          api.get("/periodos-fiscales"),
         ]);
         setCategorias(resCategorias.data || []);
+        console.log(resPeriodos.data[0]);
+        setPeriodos(resPeriodos.data || []);
       } catch (error) {
         console.error("Error al cargar datos:", error);
         Swal.fire(
@@ -632,6 +638,28 @@ function Revision() {
       (filtroEstado === "todos" || p.estado === filtroEstado),
   );
 
+  const descargarexcelperiodo = async (idPeriodo) => {
+    try {
+      const res = await api.get(
+        `/presupuesto/periodo/${idPeriodo}/export/excel`,
+        { responseType: "blob" },
+      );
+
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `presupuestos-periodo-${idPeriodo}.xlsx`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      if (err.response?.status === 404) {
+        Swal.fire("Sin datos", "No hay presupuestos en ese periodo", "info");
+      } else {
+        Swal.fire("Error", "No se pudo descargar el archivo", "error");
+      }
+    }
+  };
+
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
       {/* Header */}
@@ -644,6 +672,31 @@ function Revision() {
             Evalúa, autoriza montos y dicta resoluciones sobre las solicitudes
             presupuestales.
           </p>
+          <select
+            value={filtroPeriodo}
+            onChange={(e) => setFiltroPeriodo(e.target.value)}
+            className="h-9 text-xs px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+          >
+            <option value="">Selecciona un periodo</option>
+            {periodos.map((per) => {
+              const id = per.Id_Periodos;
+              return (
+                <option key={id} value={id}>
+                  {per.Nombre ?? per.nombre}
+                </option>
+              );
+            })}
+          </select>
+
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!filtroPeriodo}
+            onClick={() => descargarexcelperiodo(filtroPeriodo)}
+            className="h-9 text-xs px-4"
+          >
+            Descargar Excel del periodo
+          </Button>
         </div>
 
         <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold">

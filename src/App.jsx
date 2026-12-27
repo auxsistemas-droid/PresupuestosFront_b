@@ -14,6 +14,8 @@ import Categorias from "./pages/categorias";
 import Revision from "./pages/revision";
 import NoAutorizado from "./pages/no-autorizado";
 import Licencias from "./pages/licencias";
+import Papeleria from "./pages/papeleria";
+import Planeacion from "./pages/planeacion";
 
 function App() {
   return (
@@ -92,6 +94,22 @@ function App() {
               element={
                 <ProtectedRoute allowedRoles={["Administrador"]}>
                   <Licencias />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/papeleria"
+              element={
+                <ProtectedRoute allowedRoles={["Administrador", "Usuario"]}>
+                  <Papeleria />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/planeacion"
+              element={
+                <ProtectedRoute allowedRoles={["Administrador", "Usuario"]}>
+                  <Planeacion />
                 </ProtectedRoute>
               }
             />

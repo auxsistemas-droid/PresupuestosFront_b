@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
@@ -35,10 +35,13 @@ function PresupuestosManager() {
   // Estado local para idPeriodo (almacena el ID como NÚMERO)
   const [idPeriodo, setIdPeriodo] = useState(null);
   const [detalles, setDetalles] = useState([]);
+  //importar excel
+  const inputExcelRef = useRef(null);
 
   // Campos temporales para la partida actual
   const [partidaTemporal, setPartidaTemporal] = useState({
     id_categoria: "",
+    concepto: "",
     monto_asignado: "",
     descripcion: "",
   });
@@ -145,6 +148,7 @@ function PresupuestosManager() {
     setDetalles([]);
     setPartidaTemporal({
       id_categoria: "",
+      concepto: "",
       monto_asignado: "",
       descripcion: "",
     });
@@ -172,6 +176,7 @@ function PresupuestosManager() {
     );
     setPartidaTemporal({
       id_categoria: "",
+      concepto: "",
       monto_asignado: "",
       descripcion: "",
     });
@@ -179,11 +184,45 @@ function PresupuestosManager() {
     setModalVerOpen(false);
     setModalCrearOpen(true);
   };
+  const handleCargarExcel = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const form = new FormData();
+    form.append("file", file);
+
+    try {
+      const { data } = await api.post("/presupuesto/import/excel", form, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+
+      if (data.detalles.length) {
+        setDetalles((prev) => [...prev, ...data.detalles]);
+      }
+      if (data.errores.length) {
+        Swal.fire({
+          icon: "warning",
+          title: `Se omitieron ${data.errores.length} filas`,
+          html: data.errores.join("<br>"),
+        });
+      }
+    } catch (err) {
+      Swal.fire(
+        "Error",
+        err?.response?.data?.message ?? "No se pudo importar el archivo.",
+        "error",
+      );
+    } finally {
+      e.target.value = ""; // permite volver a subir el mismo archivo
+    }
+  };
 
   const handleAgregarPartida = (e) => {
     e.preventDefault();
+    console.log(JSON.stringify(partidaTemporal));
     if (
       !partidaTemporal.id_categoria ||
+      !partidaTemporal.concepto ||
       !partidaTemporal.monto_asignado ||
       !partidaTemporal.descripcion
     ) {
@@ -198,6 +237,7 @@ function PresupuestosManager() {
 
     const nuevaPartida = {
       id_categoria: parseInt(partidaTemporal.id_categoria, 10),
+      concepto: partidaTemporal.concepto,
       monto_asignado: parseFloat(partidaTemporal.monto_asignado),
       descripcion: partidaTemporal.descripcion,
     };
@@ -205,6 +245,7 @@ function PresupuestosManager() {
     setDetalles([...detalles, nuevaPartida]);
     setPartidaTemporal({
       id_categoria: "",
+      concepto: "",
       monto_asignado: "",
       descripcion: "",
     });
@@ -241,6 +282,7 @@ function PresupuestosManager() {
       id_periodo: parsedIdPeriodo,
       detalles: detalles.map((d) => ({
         id_categoria: parseInt(d.id_categoria, 10),
+        concepto: d.concepto,
         monto_asignado: parseFloat(d.monto_asignado),
         descripcion: d.descripcion,
       })),
@@ -451,7 +493,6 @@ function PresupuestosManager() {
     const diferencia = solicitado - aprobado;
     const estilo = diferencia > 0 ? rojo : diferencia < 0 ? verde : neutro;
     const { Icono, color } = estilo;
-
     return (
       <p
         className={`flex items-center gap-2 font-semibold ${className} ${color}`}
@@ -460,6 +501,23 @@ function PresupuestosManager() {
         Diferencia: -{formatearMoneda(Math.abs(diferencia))}
       </p>
     );
+  };
+
+  const descargar = async (id, tipo) => {
+    try {
+      const res = await api.get(`/presupuesto/${id}/export/${tipo}`, {
+        responseType: "blob", // clave: recibir el archivo como binario
+      });
+
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `presupuesto-${id}.${tipo === "excel" ? "xlsx" : "pdf"}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      Swal.fire("Error", "No se pudo descargar el archivo", "error");
+    }
   };
   return (
     <div className="p-8 max-w-7xl mx-auto min-h-screen bg-slate-50/50 dark:bg-slate-950">
@@ -492,7 +550,6 @@ function PresupuestosManager() {
           Nuevo Presupuesto
         </Button>
       </div>
-
       {/* Listado Principal */}
       {cargando ? (
         <div className="text-center py-20 text-slate-400">
@@ -729,8 +786,8 @@ function PresupuestosManager() {
                       Nueva Partida Presupuestaria
                     </p>
 
-                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-                      <div className="md:col-span-4">
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center w-full">
+                      <div className="md:col-span-3">
                         <select
                           className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs focus:ring-2 focus:ring-emerald-500"
                           value={partidaTemporal.id_categoria}
@@ -752,8 +809,21 @@ function PresupuestosManager() {
                           })}
                         </select>
                       </div>
+                      <div className="md:col-span-2">
+                        <Input
+                          placeholder="Concepto"
+                          className="h-10 text-xs"
+                          value={partidaTemporal.concepto}
+                          onChange={(e) =>
+                            setPartidaTemporal({
+                              ...partidaTemporal,
+                              concepto: e.target.value,
+                            })
+                          }
+                        />
+                      </div>
 
-                      <div className="md:col-span-3">
+                      <div className="md:col-span-2">
                         <Input
                           type="number"
                           step="0.01"
@@ -784,6 +854,20 @@ function PresupuestosManager() {
                       </div>
 
                       <div className="md:col-span-12 flex justify-end">
+                        <input
+                          ref={inputExcelRef}
+                          type="file"
+                          accept=".xlsx"
+                          onChange={handleCargarExcel}
+                          className="hidden"
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => inputExcelRef.current?.click()}
+                        >
+                          Importar Excel
+                        </Button>
                         <Button
                           type="button"
                           onClick={handleAgregarPartida}
@@ -800,6 +884,7 @@ function PresupuestosManager() {
                       <TableHeader className="bg-slate-50 dark:bg-slate-950 sticky top-0 z-10">
                         <TableRow>
                           <TableHead className="text-xs">Categoría</TableHead>
+                          <TableHead className="text-xs">Concepto</TableHead>
                           <TableHead className="text-xs">Descripción</TableHead>
                           <TableHead className="text-xs text-right">
                             Monto Asignado
@@ -816,6 +901,12 @@ function PresupuestosManager() {
                                 title={getNombreCategoria(d.id_categoria)}
                               >
                                 {getNombreCategoria(d.id_categoria)}
+                              </TableCell>
+                              <TableCell
+                                className="text-xs truncate max-w-[220px]"
+                                title={d.concepto}
+                              >
+                                {d.concepto}
                               </TableCell>
                               <TableCell
                                 className="text-xs truncate max-w-[220px]"
@@ -883,7 +974,6 @@ function PresupuestosManager() {
           )}
         </DialogContent>
       </Dialog>
-
       {/* ================= MODAL VISTA DETALLADA ================= */}
       <Dialog open={modalVerOpen} onOpenChange={setModalVerOpen}>
         <DialogContent className="!max-w-[680px] !w-[90vw] max-h-[85vh] bg-white dark:bg-slate-900 rounded-2xl p-0 overflow-hidden flex flex-col border-none shadow-2xl">
@@ -1090,6 +1180,17 @@ function PresupuestosManager() {
                       </Button>
                     </div>
 
+                    <button
+                      className="h-9 text-xs px-4 inline-flex items-center justify-center gap-2 font-semibold rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 hover:border-emerald-300 dark:hover:border-emerald-800 hover:text-emerald-600 dark:hover:text-emerald-400 shadow-sm transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+                      onClick={() =>
+                        descargar(
+                          presupuestoSeleccionado.Id_Presupuesto,
+                          "excel",
+                        )
+                      }
+                    >
+                      Descargar Excel
+                    </button>
                     <Button
                       variant="outline"
                       disabled={enviando}
@@ -1104,6 +1205,7 @@ function PresupuestosManager() {
             })()}
         </DialogContent>
       </Dialog>
+
       {mostrarModalConfirmacion && (
         <div
           className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[60]"
