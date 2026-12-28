@@ -1,8 +1,19 @@
 import React, { useState, useEffect } from "react";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@/components/ui/hover-card";
 import {
   Dialog,
   DialogContent,
@@ -18,7 +29,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import Swal from 'sweetalert2';
+import Swal from "sweetalert2";
 import api from "../api/axios";
 
 function PeriodoTabla() {
@@ -39,28 +50,31 @@ function PeriodoTabla() {
   const [errorGuardar, setErrorGuardar] = useState(null);
 
   useEffect(() => {
-  api.get('/periodos-fiscales') // <-- Cambiado de /periodos a /periodos-fiscales
-    .then((res) => {
-      const data = res.data;
-      if (Array.isArray(data)) {
-        setDatos(data);
-      } else if (data.data && Array.isArray(data.data)) {
-        setDatos(data.data);
-      } else {
-        setDatos([]);
-      }
-    })
-    .catch((err) => {
-      if (err.response && err.response.status === 401) {
-        setError("Sesión expirada. Por favor, inicia sesión nuevamente.");
-      } else {
-        setError("Error al cargar los periodos. Por favor, intenta nuevamente.");
-      }
-    })
-    .finally(() => {
-      setCargando(false);
-    });
-}, []);
+    api
+      .get("/periodos-fiscales") // <-- Cambiado de /periodos a /periodos-fiscales
+      .then((res) => {
+        const data = res.data;
+        if (Array.isArray(data)) {
+          setDatos(data);
+        } else if (data.data && Array.isArray(data.data)) {
+          setDatos(data.data);
+        } else {
+          setDatos([]);
+        }
+      })
+      .catch((err) => {
+        if (err.response && err.response.status === 401) {
+          setError("Sesión expirada. Por favor, inicia sesión nuevamente.");
+        } else {
+          setError(
+            "Error al cargar los periodos. Por favor, intenta nuevamente.",
+          );
+        }
+      })
+      .finally(() => {
+        setCargando(false);
+      });
+  }, []);
 
   const handleAbrirModalCrear = () => {
     setFormNombre("");
@@ -79,10 +93,11 @@ function PeriodoTabla() {
       Nombre: formNombre,
       Tipo: formTipo,
       Fecha_I: formFechaI,
-      Fecha_F: formFechaF
+      Fecha_F: formFechaF,
     };
 
-    api.post('/periodos-fiscales', nuevoPeriodo) 
+    api
+      .post("/periodos-fiscales", nuevoPeriodo)
       .then((res) => {
         setDatos((prevDatos) => [...prevDatos, res.data]);
         setModalCrearAbierto(false);
@@ -119,23 +134,22 @@ function PeriodoTabla() {
       Nombre: formNombre,
       Tipo: formTipo,
       Fecha_I: formFechaI,
-      Fecha_F: formFechaF
+      Fecha_F: formFechaF,
     };
 
-    api.put(`/periodos-fiscales/${id}`, periodoActualizado) 
+    api
+      .put(`/periodos-fiscales/${id}`, periodoActualizado)
       .then(() => {
         setDatos((prevDatos) =>
           prevDatos.map((p) =>
-            p.Id_Periodos === id
-              ? { ...p, ...periodoActualizado }
-              : p
-          )
+            p.Id_Periodos === id ? { ...p, ...periodoActualizado } : p,
+          ),
         );
         setModalAbierto(false);
         Swal.fire({
           title: "Actualizado",
           text: "Periodo actualizado correctamente.",
-          icon: "success"
+          icon: "success",
         });
       })
       .catch(() => {
@@ -154,16 +168,19 @@ function PeriodoTabla() {
       showCancelButton: true,
       confirmButtonColor: "#3085d6",
       cancelButtonColor: "#d33",
-      confirmButtonText: "Sí, eliminar!"
+      confirmButtonText: "Sí, eliminar!",
     }).then((result) => {
       if (result.isConfirmed) {
-        api.delete(`/periodos-fiscales/${id}`) 
+        api
+          .delete(`/periodos-fiscales/${id}`)
           .then(() => {
-            setDatos((prevDatos) => prevDatos.filter((p) => p.Id_Periodos !== id));
+            setDatos((prevDatos) =>
+              prevDatos.filter((p) => p.Id_Periodos !== id),
+            );
             Swal.fire({
               title: "¡Eliminado!",
               text: "El periodo ha sido eliminado.",
-              icon: "success"
+              icon: "success",
             });
           })
           .catch(() => {
@@ -176,19 +193,31 @@ function PeriodoTabla() {
     });
   };
 
-  if (cargando) return <p className="p-6 text-center text-muted-foreground">Cargando periodos...</p>;
-  if (error) return <p className="p-6 text-center text-red-500">Error: {error}</p>;
+  if (cargando)
+    return (
+      <p className="p-6 text-center text-muted-foreground">
+        Cargando periodos...
+      </p>
+    );
+  if (error)
+    return <p className="p-6 text-center text-red-500">Error: {error}</p>;
 
   return (
     <>
       <div className="p-6 max-w-5xl mx-auto pt-12">
         <div className="flex justify-between items-center mb-4">
-          <h2 className="text-2xl font-bold tracking-tight">Gestión de Periodos</h2>
+          <h2 className="text-2xl font-bold tracking-tight">
+            Gestión de Periodos
+          </h2>
         </div>
 
         <div className="flex gap-2 justify-between items-center mb-4">
           <div className="flex gap-1 items-center">
-            <Input type="search" placeholder="Buscar periodo..." className="h-9 w-64" />
+            <Input
+              type="search"
+              placeholder="Buscar periodo..."
+              className="h-9 w-64"
+            />
             <Button className="h-9 bg-black text-white rounded-md transition-transform duration-200 hover:scale-105 hover:bg-black/90">
               Buscar
             </Button>
@@ -196,13 +225,28 @@ function PeriodoTabla() {
           <div className="flex gap-2 items-center">
             <HoverCard>
               <HoverCardTrigger asChild>
-                <button onClick={handleAbrirModalCrear} className="flex items-center justify-center rounded-full p-2 shadow-md transition-all duration-200 hover:scale-110 hover:bg-neutral-200 active:scale-95 text-neutral-700 dark:text-neutral-300">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="icon icon-tabler icons-tabler-outline icon-tabler-circle-plus">
+                <button
+                  onClick={handleAbrirModalCrear}
+                  className="bg-sky-800 hover:bg-sky-900 text-white font-semibold shadow-lg shadow-indigo-600/20 rounded-full px-3 py-3 flex items-center gap-2 transition-all hover:scale-105 active:scale-95"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="30"
+                    height="30"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="icon icon-tabler icons-tabler-outline icon-tabler-circle-plus"
+                  >
                     <path stroke="none" d="M0 0h24v24H0z" fill="none" />
                     <path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0" />
                     <path d="M9 12h6" />
                     <path d="M12 9v6" />
                   </svg>
+                  Agregar Periodo
                 </button>
               </HoverCardTrigger>
 
@@ -210,7 +254,8 @@ function PeriodoTabla() {
                 <div className="space-y-1">
                   <h4 className="text-sm font-semibold">Agregar Periodo</h4>
                   <p className="text-xs text-muted-foreground">
-                    Crea un nuevo periodo académico con sus fechas de inicio y fin.
+                    Crea un nuevo periodo académico con sus fechas de inicio y
+                    fin.
                   </p>
                 </div>
               </HoverCardContent>
@@ -227,7 +272,9 @@ function PeriodoTabla() {
                 <TableHead>Fecha Inicio</TableHead>
                 <TableHead>Fecha Fin</TableHead>
                 <TableHead>Estado</TableHead>
-                <TableHead className="text-center" colSpan={2}>Acciones</TableHead>
+                <TableHead className="text-center" colSpan={2}>
+                  Acciones
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -238,17 +285,18 @@ function PeriodoTabla() {
                     className="cursor-pointer hover:bg-muted/50 transition-colors"
                     onClick={() => handleAbrirModalDetalles(periodo)}
                   >
-                    
                     <TableCell>{periodo.Nombre}</TableCell>
                     <TableCell className="capitalize">{periodo.Tipo}</TableCell>
                     <TableCell>{periodo.Fecha_I}</TableCell>
                     <TableCell>{periodo.Fecha_F}</TableCell>
                     <TableCell>
-                      <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                        periodo.Activo
-                          ? "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
-                          : "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
-                      }`}>
+                      <span
+                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                          periodo.Activo
+                            ? "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
+                            : "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
+                        }`}
+                      >
                         {periodo.Activo ? "Activo" : "Inactivo"}
                       </span>
                     </TableCell>
@@ -261,7 +309,18 @@ function PeriodoTabla() {
                           handleAbrirModalDetalles(periodo);
                         }}
                       >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="icon icon-tabler icons-tabler-outline icon-tabler-pencil">
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          width="20"
+                          height="20"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          className="icon icon-tabler icons-tabler-outline icon-tabler-pencil"
+                        >
                           <path stroke="none" d="M0 0h24v24H0z" fill="none" />
                           <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
                           <path d="M13.5 6.5l4 4" />
@@ -277,7 +336,17 @@ function PeriodoTabla() {
                           handleEliminarPeriodo(periodo.Id_Periodos);
                         }}
                       >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" className="icon icon-tabler icons-tabler-outline icon-tabler-trash-x">
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          width="20"
+                          height="20"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinejoin="round"
+                          className="icon icon-tabler icons-tabler-outline icon-tabler-trash-x"
+                        >
                           <path stroke="none" d="M0 0h24v24H0z" fill="none" />
                           <path d="M4 7h16" />
                           <path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12" />
@@ -290,7 +359,10 @@ function PeriodoTabla() {
                 ))
               ) : (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center h-24 text-muted-foreground">
+                  <TableCell
+                    colSpan={7}
+                    className="text-center h-24 text-muted-foreground"
+                  >
                     No se encontraron periodos registrados.
                   </TableCell>
                 </TableRow>
@@ -316,7 +388,9 @@ function PeriodoTabla() {
             )}
 
             <div className="grid gap-2">
-              <label htmlFor="nombre" className="text-sm font-medium">Nombre del Periodo</label>
+              <label htmlFor="nombre" className="text-sm font-medium">
+                Nombre del Periodo
+              </label>
               <Input
                 id="nombre"
                 value={formNombre}
@@ -359,7 +433,11 @@ function PeriodoTabla() {
           </div>
 
           <DialogFooter>
-            <Button type="button" onClick={handleGuardarCambios} disabled={guardando}>
+            <Button
+              type="button"
+              onClick={handleGuardarCambios}
+              disabled={guardando}
+            >
               {guardando ? "Guardando..." : "Guardar Cambios"}
             </Button>
           </DialogFooter>
@@ -382,7 +460,9 @@ function PeriodoTabla() {
             )}
 
             <div className="grid gap-2">
-              <label htmlFor="nombreCrear" className="text-sm font-medium">Nombre del Periodo</label>
+              <label htmlFor="nombreCrear" className="text-sm font-medium">
+                Nombre del Periodo
+              </label>
               <Input
                 id="nombreCrear"
                 value={formNombre}

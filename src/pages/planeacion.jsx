@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Swal from "sweetalert2";
 import api from "@/api/axios";
 import { useAuth } from "@/context/AuthContext";
@@ -17,15 +17,36 @@ const moneda = new Intl.NumberFormat("es-MX", {
   style: "currency",
   currency: "MXN",
 });
-const BADGE = {
-  pendiente:
-    "bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400",
-  autorizado:
-    "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400",
-  rechazado: "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400",
+
+const ESTADOS = {
+  pendiente: {
+    badge:
+      "bg-amber-100/80 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30",
+    dot: "bg-amber-500",
+  },
+  autorizado: {
+    badge:
+      "bg-emerald-100/80 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
+    dot: "bg-emerald-500",
+  },
+  rechazado: {
+    badge:
+      "bg-rose-100/80 text-rose-800 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30",
+    dot: "bg-rose-500",
+  },
 };
-const fieldClass =
-  "w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500";
+
+const FILTROS = [
+  ["todos", "Todos"],
+  ["pendiente", "Pendientes"],
+  ["autorizado", "Autorizados"],
+  ["rechazado", "Rechazados"],
+];
+
+const fieldCls =
+  "w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500";
+const btnPrimary =
+  "bg-emerald-600 hover:bg-emerald-700 text-white rounded-full";
 
 // ---- Fábricas y helpers ----
 const nuevoDetalle = () => ({
@@ -55,10 +76,12 @@ const fmtMes = (s) =>
         year: "numeric",
       })
     : "—";
-const mensajeError = (err, fb) => {
-  const m = err.response?.data?.message;
-  return Array.isArray(m) ? m.join("\n") : m || fb;
-};
+const nombreDe = (u) =>
+  [u?.Nombre, u?.APaterno, u?.AMaterno].filter(Boolean).join(" ") || "—";
+const mensajeError = (err, fb) =>
+  Array.isArray(err.response?.data?.message)
+    ? err.response.data.message.join("\n")
+    : err.response?.data?.message || fb;
 
 const totalDetalles = (det = []) =>
   det.reduce(
@@ -81,6 +104,7 @@ const validarProyecto = (p, etiqueta = "") => {
   const pre = etiqueta ? `${etiqueta}: ` : "";
   if (!p.proyecto.trim())
     return { error: `${pre}El nombre del proyecto es obligatorio` };
+
   const avance = Number(p.porcentajeAvance);
   if (!Number.isInteger(avance) || avance < 0 || avance > 100)
     return { error: `${pre}El avance debe ser entero entre 0 y 100` };
@@ -94,6 +118,7 @@ const validarProyecto = (p, etiqueta = "") => {
     mesRequerido: d.mesRequerido ? `${d.mesRequerido}-01` : undefined,
     proveedor: d.proveedor.trim() || undefined,
   }));
+
   if (
     detalles.some(
       (d) =>
@@ -103,11 +128,10 @@ const validarProyecto = (p, etiqueta = "") => {
         Number.isNaN(d.costo) ||
         d.costo < 0,
     )
-  ) {
+  )
     return {
       error: `${pre}Revisa los renglones (descripción, cantidad >= 1 y costo válido)`,
     };
-  }
 
   return {
     data: {
@@ -124,17 +148,52 @@ const validarProyecto = (p, etiqueta = "") => {
   };
 };
 
+const EstadoBadge = ({ estado }) => {
+  const s = ESTADOS[estado] || {
+    badge: "bg-slate-100 text-slate-600 border-slate-200",
+    dot: "bg-slate-400",
+  };
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-semibold capitalize ${s.badge}`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
+      {estado}
+    </span>
+  );
+};
+
+const BarraAvance = ({ valor = 0, ancho = "w-20" }) => {
+  const pct = Math.min(100, Math.max(0, Number(valor) || 0));
+  return (
+    <div className="flex items-center gap-2">
+      <div
+        className={`h-2 ${ancho} rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden`}
+      >
+        <div
+          className="h-full rounded-full bg-emerald-500 transition-all"
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      <span className="text-xs font-medium tabular-nums text-slate-600 dark:text-slate-300">
+        {pct}%
+      </span>
+    </div>
+  );
+};
+
 // ============================================================================
 // 1. COMPONENTE PRINCIPAL
 // ============================================================================
 export default function Planeacion() {
   const { user } = useAuth();
   const [planes, setPlanes] = useState([]);
-  const [departamentos, setDepartamentos] = useState([]);
-  const [periodos, setPeriodos] = useState([]);
+  const [catalogos, setCatalogos] = useState({ deps: [], periodos: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
+  const [busqueda, setBusqueda] = useState("");
+  const [filtroEstado, setFiltroEstado] = useState("todos");
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [planDetalle, setPlanDetalle] = useState(null);
@@ -162,9 +221,23 @@ export default function Planeacion() {
 
   useEffect(() => {
     cargarPlanes();
-    api.get("/departamento").then((r) => setDepartamentos(r.data));
-    api.get("/periodos-fiscales").then((r) => setPeriodos(r.data));
+    Promise.all([api.get("/departamento"), api.get("/periodos-fiscales")]).then(
+      ([d, p]) => setCatalogos({ deps: d.data, periodos: p.data }),
+    );
   }, []);
+
+  const filtrados = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    return planes.filter((p) => {
+      if (filtroEstado !== "todos" && p.autorizacion !== filtroEstado)
+        return false;
+      if (!q) return true;
+      const proys = (p.proyectos || []).map((x) => x.proyecto).join(" ");
+      return `${p.departamento?.Nombre} ${p.periodo?.Nombre} ${nombreDe(p.usuario)} ${proys}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [planes, busqueda, filtroEstado]);
 
   const abrirCrear = () => {
     setForm({
@@ -176,13 +249,13 @@ export default function Planeacion() {
   };
 
   const handleGuardar = () => {
-    if (!form.idDepartamento || !form.idPeriodo) {
+    if (!form.idDepartamento || !form.idPeriodo)
       return Swal.fire(
         "Faltan datos",
         "Departamento y periodo son obligatorios",
         "warning",
       );
-    }
+
     const proyectos = [];
     for (let i = 0; i < form.proyectos.length; i++) {
       const res = validarProyecto(form.proyectos[i], `Proyecto #${i + 1}`);
@@ -240,100 +313,160 @@ export default function Planeacion() {
 
   return (
     <>
-      <div className="p-8 max-w-7xl mx-auto min-h-screen bg-slate-50/50 dark:bg-slate-950">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+      <div className="p-6 md:p-8 max-w-7xl mx-auto min-h-screen bg-slate-50/70 dark:bg-slate-950 space-y-6">
+        {/* Encabezado */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
               Planeación de Presupuestos
             </h1>
-            <p className="text-slate-500 text-sm mt-1">
-              Crea y gestiona los proyectos de tu plan operativo por periodo
+            <p className="text-slate-500 dark:text-slate-400 text-sm mt-1">
+              Crea y gestiona los proyectos de tu plan operativo por periodo.
             </p>
           </div>
           <Button
             onClick={abrirCrear}
-            className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-lg rounded-xl px-5 py-6"
+            className={`${btnPrimary} font-semibold shadow-md shadow-emerald-600/20 px-6 h-11 gap-2 transition-transform hover:scale-[1.02] active:scale-[0.98]`}
           >
-            + Nuevo Plan Operativo
+            <span className="text-lg leading-none">+</span> Nuevo plan operativo
           </Button>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        {/* Tabla y filtros */}
+        <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
+          <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-1.5">
+              {FILTROS.map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setFiltroEstado(key)}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all ${
+                    filtroEstado === key
+                      ? "bg-slate-900 text-white dark:bg-emerald-600 shadow-sm"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full lg:w-72">
+              <Input
+                value={busqueda}
+                onChange={(e) => setBusqueda(e.target.value)}
+                placeholder="Buscar departamento, proyecto..."
+                className="pl-4 pr-8 h-9 rounded-full bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-sm"
+              />
+              {busqueda && (
+                <button
+                  type="button"
+                  onClick={() => setBusqueda("")}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          </div>
+
           {loading ? (
-            <p className="p-8 text-center text-slate-500">Cargando...</p>
+            <div className="p-12 flex flex-col items-center gap-3 text-slate-500 text-sm">
+              <div className="h-7 w-7 rounded-full border-2 border-emerald-500 border-t-transparent animate-spin" />
+              Cargando planes operativos...
+            </div>
           ) : error ? (
-            <p className="p-8 text-center text-rose-600">{error}</p>
-          ) : !planes.length ? (
-            <p className="p-8 text-center text-slate-500">
-              Aún no hay planes operativos.
-            </p>
+            <div className="p-12 text-center space-y-3">
+              <p className="text-rose-600 font-medium">{error}</p>
+              <Button
+                variant="outline"
+                onClick={cargarPlanes}
+                className="rounded-full px-5"
+              >
+                Reintentar
+              </Button>
+            </div>
+          ) : filtrados.length === 0 ? (
+            <div className="p-12 text-center space-y-3">
+              <p className="font-semibold text-slate-700 dark:text-slate-200">
+                {planes.length === 0
+                  ? "Aún no hay planes operativos"
+                  : "No hay coincidencias con esos filtros"}
+              </p>
+              {planes.length === 0 ? (
+                <Button onClick={abrirCrear} className={`${btnPrimary} px-5`}>
+                  Crear primer plan
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setBusqueda("");
+                    setFiltroEstado("todos");
+                  }}
+                  className="rounded-full px-4"
+                >
+                  Limpiar filtros
+                </Button>
+              )}
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="bg-slate-50 dark:bg-slate-800/50 text-slate-500 text-left">
+                <thead className="bg-slate-50/80 dark:bg-slate-800/50 text-slate-500 text-left text-xs uppercase tracking-wider">
                   <tr>
-                    <th className="px-4 py-3 font-medium">Departamento</th>
-                    <th className="px-4 py-3 font-medium">Periodo</th>
-                    <th className="px-4 py-3 font-medium">Solicitante</th>
-                    <th className="px-4 py-3 font-medium">Proyectos</th>
-                    <th className="px-4 py-3 font-medium">Avance</th>
-                    <th className="px-4 py-3 font-medium text-right">Total</th>
-                    <th className="px-4 py-3 font-medium">Estado</th>
-                    <th className="px-4 py-3 font-medium text-right">
+                    <th className="px-5 py-3.5 font-semibold">Departamento</th>
+                    <th className="px-5 py-3.5 font-semibold">Periodo</th>
+                    <th className="px-5 py-3.5 font-semibold">Solicitante</th>
+                    <th className="px-5 py-3.5 font-semibold">Avance</th>
+                    <th className="px-5 py-3.5 font-semibold text-right">
+                      Total
+                    </th>
+                    <th className="px-5 py-3.5 font-semibold">Estado</th>
+                    <th className="px-5 py-3.5 font-semibold text-right">
                       Acciones
                     </th>
                   </tr>
                 </thead>
-                <tbody>
-                  {planes.map((p) => {
-                    const avance = avancePlan(p.proyectos);
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {filtrados.map((p) => {
                     const n = p.proyectos?.length || 0;
                     return (
                       <tr
                         key={p.idPlan}
-                        className="border-t border-slate-100 dark:border-slate-800"
+                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
                       >
-                        <td className="px-4 py-3 font-medium">
-                          {p.departamento?.Nombre}
-                        </td>
-                        <td className="px-4 py-3">{p.periodo?.Nombre}</td>
-                        <td className="px-4 py-3">
-                          {p.usuario?.Nombre} {p.usuario?.APaterno}{" "}
-                          {p.usuario?.AMaterno}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 text-xs font-medium">
+                        <td className="px-5 py-3.5">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            {p.departamento?.Nombre || "—"}
+                          </div>
+                          <div className="text-xs text-slate-400">
                             {n} {n === 1 ? "proyecto" : "proyectos"}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-2">
-                            <div className="h-2 w-20 rounded-full bg-slate-200 dark:bg-slate-700">
-                              <div
-                                className="h-2 rounded-full bg-emerald-500"
-                                style={{ width: `${avance}%` }}
-                              />
-                            </div>
-                            <span className="text-xs tabular-nums">
-                              {avance}%
-                            </span>
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-right font-medium tabular-nums">
+                        <td className="px-5 py-3.5 text-slate-700 dark:text-slate-300">
+                          {p.periodo?.Nombre || "—"}
+                        </td>
+                        <td className="px-5 py-3.5 text-slate-700 dark:text-slate-300">
+                          {nombreDe(p.usuario)}
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <BarraAvance valor={avancePlan(p.proyectos)} />
+                        </td>
+                        <td className="px-5 py-3.5 text-right font-semibold tabular-nums">
                           {moneda.format(totalPlan(p.proyectos))}
                         </td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`px-2.5 py-1 rounded-full text-xs font-semibold capitalize ${BADGE[p.autorizacion]}`}
-                          >
-                            {p.autorizacion}
-                          </span>
+                        <td className="px-5 py-3.5">
+                          <EstadoBadge estado={p.autorizacion} />
                         </td>
-                        <td className="px-4 py-3 text-right space-x-1 whitespace-nowrap">
+                        <td className="px-5 py-3.5 text-right whitespace-nowrap space-x-1.5">
                           <Button
-                            variant="ghost"
+                            variant="outline"
                             size="sm"
                             onClick={() => setPlanDetalle(p)}
+                            className="rounded-full px-3.5 h-8 text-xs"
                           >
                             Ver detalle
                           </Button>
@@ -341,8 +474,8 @@ export default function Planeacion() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              className="text-rose-600 hover:text-rose-700"
                               onClick={() => handleEliminar(p)}
+                              className="rounded-full px-3.5 h-8 text-xs text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10"
                             >
                               Eliminar
                             </Button>
@@ -360,105 +493,133 @@ export default function Planeacion() {
 
       {/* Modal de creación */}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-5xl max-h-[90vh] overflow-y-auto bg-white">
-          <DialogHeader>
-            <DialogTitle>Nuevo plan operativo</DialogTitle>
+        <DialogContent className="sm:max-w-5xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900">
+          <DialogHeader className="pb-2 border-b border-slate-100 dark:border-slate-800">
+            <DialogTitle className="text-xl font-bold">
+              Nuevo plan operativo
+            </DialogTitle>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Define el periodo y registra los proyectos con sus recursos
+              presupuestados.
+            </p>
           </DialogHeader>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pb-2 border-b">
-            <div className="space-y-1">
-              <Label>Departamento</Label>
-              <select
-                className={`${fieldClass} h-10 disabled:opacity-70`}
-                value={form.idDepartamento}
-                disabled
-              >
-                <option value="">Selecciona...</option>
-                {departamentos.map((d) => (
-                  <option key={d.Id_departamento} value={d.Id_departamento}>
-                    {d.Nombre}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-1">
-              <Label>Periodo</Label>
-              <select
-                className={`${fieldClass} h-10`}
-                value={form.idPeriodo}
-                onChange={(e) =>
-                  setForm({ ...form, idPeriodo: e.target.value })
-                }
-              >
-                <option value="">Selecciona...</option>
-                {periodos.map((p) => (
-                  <option key={p.Id_Periodos} value={p.Id_Periodos}>
-                    {p.Nombre} {p.Tipo ? `(${p.Tipo})` : ""}
-                  </option>
-                ))}
-              </select>
+          <div className="space-y-3 rounded-2xl bg-slate-50/70 dark:bg-slate-800/40 p-4 border border-slate-100 dark:border-slate-800">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              1. Datos generales
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>Departamento</Label>
+                <select
+                  className={`${fieldCls} h-10 disabled:bg-slate-100 dark:disabled:bg-slate-800 disabled:opacity-80`}
+                  value={form.idDepartamento}
+                  disabled
+                >
+                  <option value="">Selecciona...</option>
+                  {catalogos.deps.map((d) => (
+                    <option key={d.Id_departamento} value={d.Id_departamento}>
+                      {d.Nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <Label>
+                  Periodo <span className="text-rose-500">*</span>
+                </Label>
+                <select
+                  className={`${fieldCls} h-10`}
+                  value={form.idPeriodo}
+                  onChange={(e) =>
+                    setForm({ ...form, idPeriodo: e.target.value })
+                  }
+                >
+                  <option value="">Selecciona un periodo...</option>
+                  {catalogos.periodos.map((p) => (
+                    <option key={p.Id_Periodos} value={p.Id_Periodos}>
+                      {p.Nombre} {p.Tipo ? `(${p.Tipo})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
-          <div className="space-y-5">
-            {form.proyectos.map((proy, i) => (
-              <FormularioProyecto
-                key={i}
-                titulo={`Proyecto #${i + 1}`}
-                proy={proy}
-                onChange={(upd) =>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                2. Proyectos ({form.proyectos.length})
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
                   setForm((f) => ({
                     ...f,
-                    proyectos: f.proyectos.map((x, idx) =>
-                      idx === i ? upd : x,
-                    ),
+                    proyectos: [...f.proyectos, nuevoProyecto()],
                   }))
                 }
-                onEliminar={
-                  form.proyectos.length > 1
-                    ? () =>
-                        setForm((f) => ({
-                          ...f,
-                          proyectos: f.proyectos.filter((_, idx) => idx !== i),
-                        }))
-                    : null
-                }
-              />
-            ))}
-          </div>
+                className="rounded-full px-4 border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-500/30 dark:text-emerald-300"
+              >
+                + Agregar otro proyecto
+              </Button>
+            </div>
 
-          <div className="flex justify-between items-center pt-3 border-t">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                setForm((f) => ({
-                  ...f,
-                  proyectos: [...f.proyectos, nuevoProyecto()],
-                }))
-              }
-            >
-              + Agregar otro proyecto
-            </Button>
-            <div className="text-base">
-              <span className="text-slate-500 mr-2">Total General:</span>
-              <span className="font-extrabold tabular-nums text-emerald-700">
+            <div className="space-y-4">
+              {form.proyectos.map((proy, i) => (
+                <FormularioProyecto
+                  key={i}
+                  titulo={`Proyecto #${i + 1}`}
+                  proy={proy}
+                  onChange={(upd) =>
+                    setForm((f) => ({
+                      ...f,
+                      proyectos: f.proyectos.map((x, idx) =>
+                        idx === i ? upd : x,
+                      ),
+                    }))
+                  }
+                  onEliminar={
+                    form.proyectos.length > 1
+                      ? () =>
+                          setForm((f) => ({
+                            ...f,
+                            proyectos: f.proyectos.filter(
+                              (_, idx) => idx !== i,
+                            ),
+                          }))
+                      : null
+                  }
+                />
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between rounded-2xl bg-emerald-50/70 dark:bg-emerald-500/10 border border-emerald-200/70 dark:border-emerald-500/20 px-4 py-3">
+              <span className="text-sm font-medium text-emerald-900 dark:text-emerald-200">
+                Total general del plan
+              </span>
+              <span className="text-lg font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
                 {moneda.format(totalPlan(form.proyectos))}
               </span>
             </div>
           </div>
 
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>
+          <DialogFooter className="gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setOpen(false)}
+              className="rounded-full px-5"
+            >
               Cancelar
             </Button>
             <Button
               onClick={handleGuardar}
               disabled={saving}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              className={`${btnPrimary} px-6`}
             >
-              {saving ? "Guardando..." : "Guardar Plan"}
+              {saving ? "Guardando..." : "Guardar plan"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -474,7 +635,7 @@ export default function Planeacion() {
 }
 
 // ============================================================================
-// 2. MODAL DE DETALLE (Ver proyectos + Agregar/Quitar proyectos)
+// 2. MODAL DE DETALLE (Ver, agregar y quitar proyectos)
 // ============================================================================
 function ModalDetallePlan({ plan, onClose, onActualizado }) {
   const [agregando, setAgregando] = useState(false);
@@ -521,49 +682,61 @@ function ModalDetallePlan({ plan, onClose, onActualizado }) {
     });
   };
 
+  const meta = plan
+    ? [
+        ["Departamento", plan.departamento?.Nombre || "—"],
+        ["Periodo", plan.periodo?.Nombre || "—"],
+        ["Solicitante", nombreDe(plan.usuario)],
+      ]
+    : [];
+
   return (
     <Dialog
       open={!!plan}
       onOpenChange={(o) => !o && (setAgregando(false), onClose())}
     >
-      <DialogContent className="sm:max-w-5xl max-h-[88vh] overflow-y-auto bg-white dark:bg-slate-900">
+      <DialogContent className="sm:max-w-5xl max-h-[88vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900">
         {plan && (
           <>
-            <DialogHeader>
+            <DialogHeader className="pb-2 border-b border-slate-100 dark:border-slate-800">
               <div className="flex flex-wrap items-center justify-between gap-3 pr-6">
-                <div>
-                  <DialogTitle className="text-xl">
-                    Plan Operativo — {plan.departamento?.Nombre}
-                  </DialogTitle>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Periodo: {plan.periodo?.Nombre} • {plan.usuario?.Nombre}{" "}
-                    {plan.usuario?.APaterno}
-                  </p>
-                </div>
+                <DialogTitle className="text-xl font-bold">
+                  Plan Operativo — {plan.departamento?.Nombre}
+                </DialogTitle>
                 <div className="flex items-center gap-2">
-                  <span
-                    className={`px-2.5 py-1 rounded-full text-xs font-semibold capitalize ${BADGE[plan.autorizacion]}`}
-                  >
-                    {plan.autorizacion}
-                  </span>
+                  <EstadoBadge estado={plan.autorizacion} />
                   {plan.autorizacion === "pendiente" && !agregando && (
                     <Button
                       size="sm"
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                      className={`${btnPrimary} px-4 h-8 text-xs`}
                       onClick={() => {
                         setProyNuevo(nuevoProyecto());
                         setAgregando(true);
                       }}
                     >
-                      + Agregar Proyecto
+                      + Agregar proyecto
                     </Button>
                   )}
                 </div>
               </div>
             </DialogHeader>
 
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              {meta.map(([label, val]) => (
+                <div
+                  key={label}
+                  className="rounded-xl bg-slate-50 dark:bg-slate-800/50 p-3"
+                >
+                  <p className="text-slate-400 font-medium">{label}</p>
+                  <p className="font-semibold text-slate-800 dark:text-slate-100 mt-0.5">
+                    {val}
+                  </p>
+                </div>
+              ))}
+            </div>
+
             {agregando && (
-              <div className="space-y-3 border-b pb-4">
+              <div className="space-y-3 border-b border-slate-100 dark:border-slate-800 pb-4">
                 <FormularioProyecto
                   titulo={`Nuevo Proyecto #${(plan.proyectos?.length || 0) + 1}`}
                   proy={proyNuevo}
@@ -574,6 +747,7 @@ function ModalDetallePlan({ plan, onClose, onActualizado }) {
                     variant="outline"
                     size="sm"
                     onClick={() => setAgregando(false)}
+                    className="rounded-full px-4"
                   >
                     Cancelar
                   </Button>
@@ -581,33 +755,42 @@ function ModalDetallePlan({ plan, onClose, onActualizado }) {
                     size="sm"
                     disabled={saving}
                     onClick={guardarNuevo}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                    className={`${btnPrimary} px-5`}
                   >
-                    {saving ? "Guardando..." : "Guardar Proyecto"}
+                    {saving ? "Guardando..." : "Guardar proyecto"}
                   </Button>
                 </div>
               </div>
             )}
 
-            <div className="space-y-4 pt-1">
+            <div className="space-y-4">
               {plan.proyectos?.map((proy, i) => (
                 <div
                   key={proy.idProyecto}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 bg-slate-50/40 dark:bg-slate-800/20"
+                  className="rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-3 bg-slate-50/50 dark:bg-slate-800/20"
                 >
-                  <div className="flex flex-wrap justify-between items-start gap-2 border-b pb-2">
-                    <div>
-                      <span className="text-xs font-semibold text-emerald-600">
+                  <div className="flex flex-wrap justify-between items-start gap-3 pb-2.5 border-b border-slate-200/70 dark:border-slate-800">
+                    <div className="space-y-1">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
                         Proyecto #{i + 1}
                       </span>
-                      <h4 className="font-bold">{proy.proyecto}</h4>
-                      <p className="text-xs text-slate-500">
-                        {fmtFecha(proy.fechaInicio)} – {fmtFecha(proy.fechaFin)}{" "}
-                        • Avance: {proy.porcentajeAvance}%
-                      </p>
+                      <h4 className="font-bold text-slate-900 dark:text-white">
+                        {proy.proyecto}
+                      </h4>
+                      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
+                        <span>
+                          {fmtFecha(proy.fechaInicio)} –{" "}
+                          {fmtFecha(proy.fechaFin)}
+                        </span>
+                        <BarraAvance
+                          valor={proy.porcentajeAvance}
+                          ancho="w-16"
+                        />
+                      </div>
                     </div>
-                    <div className="flex items-center gap-3">
-                      <span className="font-bold text-sm tabular-nums">
+
+                    <div className="flex items-center gap-2">
+                      <span className="px-3 py-1 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold text-xs tabular-nums">
                         {moneda.format(totalDetalles(proy.detalles))}
                       </span>
                       {plan.autorizacion === "pendiente" &&
@@ -615,7 +798,7 @@ function ModalDetallePlan({ plan, onClose, onActualizado }) {
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="text-rose-600"
+                            className="rounded-full h-7 px-3 text-xs text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10"
                             onClick={() => quitarProyecto(proy)}
                           >
                             Quitar
@@ -624,50 +807,63 @@ function ModalDetallePlan({ plan, onClose, onActualizado }) {
                     </div>
                   </div>
 
-                  <dl className="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
-                    <div>
-                      <dt className="text-xs text-slate-500">Meta</dt>
-                      <dd>{proy.meta || "—"}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-slate-500">Línea</dt>
-                      <dd>{proy.linea || "—"}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-slate-500">Objetivo</dt>
-                      <dd>{proy.objetivo || "—"}</dd>
-                    </div>
+                  <dl className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+                    {[
+                      ["Meta", proy.meta],
+                      ["Línea estratégica", proy.linea],
+                      ["Objetivo", proy.objetivo],
+                    ].map(([lbl, val]) => (
+                      <div
+                        key={lbl}
+                        className="rounded-xl bg-white dark:bg-slate-900/70 p-2.5 border border-slate-100 dark:border-slate-800"
+                      >
+                        <dt className="text-slate-400 font-medium">{lbl}</dt>
+                        <dd className="text-slate-700 dark:text-slate-200 mt-0.5">
+                          {val || "—"}
+                        </dd>
+                      </div>
+                    ))}
                   </dl>
 
                   {proy.observaciones && (
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-slate-600 dark:text-slate-300 bg-amber-50/60 dark:bg-amber-500/10 border border-amber-200/60 px-3 py-2 rounded-xl">
                       <strong>Observaciones:</strong> {proy.observaciones}
                     </p>
                   )}
 
-                  <div className="overflow-x-auto border rounded-lg bg-white dark:bg-slate-900">
+                  <div className="overflow-x-auto border border-slate-200/80 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900">
                     <table className="w-full text-xs">
                       <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 text-left">
                         <tr>
-                          <th className="py-2 px-3">Descripción</th>
-                          <th className="py-2 px-3 text-right">Cant.</th>
-                          <th className="py-2 px-3 text-right">Costo</th>
-                          <th className="py-2 px-3 text-right">Importe</th>
-                          <th className="py-2 px-3">Mes</th>
-                          <th className="py-2 px-3">Proveedor</th>
+                          <th className="py-2 px-3 font-semibold">
+                            Descripción
+                          </th>
+                          <th className="py-2 px-3 font-semibold text-right">
+                            Cant.
+                          </th>
+                          <th className="py-2 px-3 font-semibold text-right">
+                            Costo
+                          </th>
+                          <th className="py-2 px-3 font-semibold text-right">
+                            Importe
+                          </th>
+                          <th className="py-2 px-3 font-semibold">Mes</th>
+                          <th className="py-2 px-3 font-semibold">Proveedor</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                         {proy.detalles?.map((d) => (
                           <tr key={d.idDetalle}>
-                            <td className="py-2 px-3">{d.descripcion}</td>
-                            <td className="py-2 px-3 text-right">
+                            <td className="py-2 px-3 font-medium">
+                              {d.descripcion}
+                            </td>
+                            <td className="py-2 px-3 text-right tabular-nums">
                               {d.cantidad}
                             </td>
                             <td className="py-2 px-3 text-right tabular-nums">
                               {moneda.format(d.costo)}
                             </td>
-                            <td className="py-2 px-3 text-right tabular-nums">
+                            <td className="py-2 px-3 text-right font-semibold tabular-nums">
                               {moneda.format(d.importeTotal)}
                             </td>
                             <td className="py-2 px-3 capitalize">
@@ -683,15 +879,22 @@ function ModalDetallePlan({ plan, onClose, onActualizado }) {
               ))}
             </div>
 
-            <div className="flex justify-end items-center pt-3 border-t text-base">
-              <span className="text-slate-500 mr-2">Total del Plan:</span>
-              <span className="font-extrabold tabular-nums text-emerald-700">
+            <div className="flex items-center justify-between rounded-2xl bg-emerald-50/70 dark:bg-emerald-500/10 border border-emerald-200/70 dark:border-emerald-500/20 px-4 py-3">
+              <span className="text-sm font-medium text-emerald-900 dark:text-emerald-200">
+                Total del plan operativo
+              </span>
+              <span className="text-lg font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
                 {moneda.format(totalPlan(plan.proyectos))}
               </span>
             </div>
 
             <DialogFooter>
-              <Button variant="outline" size="sm" onClick={onClose}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onClose}
+                className="rounded-full px-5"
+              >
                 Cerrar
               </Button>
             </DialogFooter>
@@ -703,193 +906,259 @@ function ModalDetallePlan({ plan, onClose, onActualizado }) {
 }
 
 // ============================================================================
-// 3. FORMULARIO REUTILIZABLE DE PROYECTO + RENGLONES
+// 3. FORMULARIO REUTILIZABLE DE PROYECTO (Colapsable)
 // ============================================================================
 function FormularioProyecto({ titulo, proy, onChange, onEliminar }) {
+  const [abierto, setAbierto] = useState(true);
   const set = (campo, val) => onChange({ ...proy, [campo]: val });
   const setDet = (i, campo, val) =>
     set(
       "detalles",
       proy.detalles.map((d, idx) => (idx === i ? { ...d, [campo]: val } : d)),
     );
+  const subtotal = totalDetalles(proy.detalles);
 
   return (
-    <div className="rounded-2xl border-2 border-slate-200 bg-slate-50/40 p-4 space-y-3">
-      <div className="flex items-center justify-between border-b pb-2">
-        <span className="font-bold text-emerald-700 text-sm">
-          {titulo}
-          {proy.proyecto ? `: ${proy.proyecto}` : ""}
-        </span>
-        {onEliminar && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="text-rose-600 h-7"
-            onClick={onEliminar}
-          >
-            Quitar proyecto
-          </Button>
-        )}
+    <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-white/80 dark:bg-slate-900/60 border-b border-slate-100 dark:border-slate-800">
+        <button
+          type="button"
+          onClick={() => setAbierto((v) => !v)}
+          className="flex items-center gap-2 text-left font-bold text-sm text-emerald-700 dark:text-emerald-400"
+        >
+          <span className="text-xs text-slate-400">{abierto ? "▾" : "▸"}</span>
+          <span>
+            {titulo}
+            {proy.proyecto ? `: ${proy.proyecto}` : ""}
+          </span>
+        </button>
+
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold tabular-nums px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+            {moneda.format(subtotal)}
+          </span>
+          {onEliminar && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="rounded-full text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 h-7 px-3 text-xs"
+              onClick={onEliminar}
+            >
+              Quitar
+            </Button>
+          )}
+        </div>
       </div>
 
-      <Input
-        className="bg-white"
-        placeholder="Nombre del proyecto / acción"
-        maxLength={100}
-        value={proy.proyecto}
-        onChange={(e) => set("proyecto", e.target.value)}
-      />
-
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        {[
-          ["meta", "Meta"],
-          ["linea", "Línea estratégica"],
-          ["objetivo", "Objetivo"],
-        ].map(([k, lbl]) => (
-          <div key={k} className="space-y-1">
-            <Label className="text-xs">{lbl}</Label>
-            <textarea
-              className={`${fieldClass} py-1.5 min-h-[60px]`}
-              value={proy[k]}
-              onChange={(e) => set(k, e.target.value)}
+      {abierto && (
+        <div className="p-4 space-y-4">
+          <div className="space-y-1">
+            <Label className="text-xs">
+              Nombre del proyecto / acción{" "}
+              <span className="text-rose-500">*</span>
+            </Label>
+            <Input
+              className="rounded-xl bg-white dark:bg-slate-900"
+              placeholder="Ej. Renovación de equipo de cómputo"
+              maxLength={100}
+              value={proy.proyecto}
+              onChange={(e) => set("proyecto", e.target.value)}
             />
           </div>
-        ))}
-      </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div>
-          <Label className="text-xs">Avance (%)</Label>
-          <Input
-            className="bg-white"
-            type="number"
-            min="0"
-            max="100"
-            value={proy.porcentajeAvance}
-            onChange={(e) => set("porcentajeAvance", e.target.value)}
-          />
-        </div>
-        <div>
-          <Label className="text-xs">Fecha inicio</Label>
-          <Input
-            className="bg-white"
-            type="date"
-            value={proy.fechaInicio}
-            onChange={(e) => set("fechaInicio", e.target.value)}
-          />
-        </div>
-        <div>
-          <Label className="text-xs">Fecha fin</Label>
-          <Input
-            className="bg-white"
-            type="date"
-            min={proy.fechaInicio || undefined}
-            value={proy.fechaFin}
-            onChange={(e) => set("fechaFin", e.target.value)}
-          />
-        </div>
-        <div>
-          <Label className="text-xs">Observaciones</Label>
-          <Input
-            className="bg-white"
-            placeholder="Opcional"
-            value={proy.observaciones}
-            onChange={(e) => set("observaciones", e.target.value)}
-          />
-        </div>
-      </div>
-
-      <div className="space-y-2 pt-1">
-        <div className="flex items-center justify-between">
-          <Label className="text-xs uppercase text-slate-500">
-            Recursos requeridos
-          </Label>
-          <Button
-            type="button"
-            size="sm"
-            className="bg-emerald-600 hover:bg-emerald-700 text-white h-7 text-xs"
-            onClick={() => set("detalles", [...proy.detalles, nuevoDetalle()])}
-          >
-            + Renglón
-          </Button>
-        </div>
-
-        {proy.detalles.map((d, i) => (
-          <div key={i} className="rounded-xl border bg-white p-2.5 space-y-2">
-            <div className="flex gap-2">
-              <Input
-                placeholder="Descripción del recurso"
-                value={d.descripcion}
-                onChange={(e) => setDet(i, "descripcion", e.target.value)}
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="text-rose-500 shrink-0"
-                disabled={proy.detalles.length === 1}
-                onClick={() =>
-                  set(
-                    "detalles",
-                    proy.detalles.filter((_, idx) => idx !== i),
-                  )
-                }
-              >
-                ✕
-              </Button>
-            </div>
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-2 items-end">
-              <div>
-                <Label className="text-[11px] text-slate-500">Cantidad</Label>
-                <Input
-                  type="number"
-                  min="1"
-                  value={d.cantidad}
-                  onChange={(e) => setDet(i, "cantidad", e.target.value)}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {[
+              ["meta", "Meta"],
+              ["linea", "Línea estratégica"],
+              ["objetivo", "Objetivo"],
+            ].map(([k, lbl]) => (
+              <div key={k} className="space-y-1">
+                <Label className="text-xs">{lbl}</Label>
+                <textarea
+                  className={`${fieldCls} py-2 min-h-[64px] resize-y`}
+                  value={proy[k]}
+                  onChange={(e) => set(k, e.target.value)}
                 />
               </div>
-              <div>
-                <Label className="text-[11px] text-slate-500">Costo</Label>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="space-y-1">
+              <div className="flex justify-between">
+                <Label className="text-xs">Avance (%)</Label>
+                <span className="text-xs font-semibold text-emerald-600 tabular-nums">
+                  {proy.porcentajeAvance || 0}%
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={proy.porcentajeAvance || 0}
+                  onChange={(e) => set("porcentajeAvance", e.target.value)}
+                  className="w-full accent-emerald-600 cursor-pointer"
+                />
                 <Input
+                  className="w-16 rounded-xl bg-white dark:bg-slate-900 text-center px-1.5"
                   type="number"
                   min="0"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={d.costo}
-                  onChange={(e) => setDet(i, "costo", e.target.value)}
+                  max="100"
+                  value={proy.porcentajeAvance}
+                  onChange={(e) => set("porcentajeAvance", e.target.value)}
                 />
-              </div>
-              <div>
-                <Label className="text-[11px] text-slate-500">Mes</Label>
-                <Input
-                  type="month"
-                  value={d.mesRequerido}
-                  onChange={(e) => setDet(i, "mesRequerido", e.target.value)}
-                />
-              </div>
-              <div>
-                <Label className="text-[11px] text-slate-500">Proveedor</Label>
-                <Input
-                  maxLength={100}
-                  value={d.proveedor}
-                  onChange={(e) => setDet(i, "proveedor", e.target.value)}
-                />
-              </div>
-              <div className="text-right text-sm font-medium tabular-nums pb-2">
-                {moneda.format(Number(d.cantidad || 0) * Number(d.costo || 0))}
               </div>
             </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Fecha inicio</Label>
+              <Input
+                className="rounded-xl bg-white dark:bg-slate-900"
+                type="date"
+                value={proy.fechaInicio}
+                onChange={(e) => set("fechaInicio", e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Fecha fin</Label>
+              <Input
+                className="rounded-xl bg-white dark:bg-slate-900"
+                type="date"
+                min={proy.fechaInicio || undefined}
+                value={proy.fechaFin}
+                onChange={(e) => set("fechaFin", e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Observaciones</Label>
+              <Input
+                className="rounded-xl bg-white dark:bg-slate-900"
+                placeholder="Opcional"
+                value={proy.observaciones}
+                onChange={(e) => set("observaciones", e.target.value)}
+              />
+            </div>
           </div>
-        ))}
 
-        <div className="text-right text-xs">
-          <span className="text-slate-500 mr-1">Subtotal:</span>
-          <strong className="tabular-nums">
-            {moneda.format(totalDetalles(proy.detalles))}
-          </strong>
+          <div className="space-y-2.5 pt-1">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Recursos requeridos ({proy.detalles.length})
+              </Label>
+              <Button
+                type="button"
+                size="sm"
+                className={`${btnPrimary} h-8 px-3.5 text-xs`}
+                onClick={() =>
+                  set("detalles", [...proy.detalles, nuevoDetalle()])
+                }
+              >
+                + Agregar renglón
+              </Button>
+            </div>
+
+            {proy.detalles.map((d, i) => (
+              <div
+                key={i}
+                className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-900 p-3 space-y-2.5"
+              >
+                <div className="flex gap-2">
+                  <Input
+                    className="rounded-xl"
+                    placeholder="Descripción del recurso *"
+                    value={d.descripcion}
+                    onChange={(e) => setDet(i, "descripcion", e.target.value)}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    title="Quitar renglón"
+                    className="h-9 w-9 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 shrink-0"
+                    disabled={proy.detalles.length === 1}
+                    onClick={() =>
+                      set(
+                        "detalles",
+                        proy.detalles.filter((_, idx) => idx !== i),
+                      )
+                    }
+                  >
+                    ✕
+                  </Button>
+                </div>
+
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-2 items-end">
+                  <div>
+                    <Label className="text-[11px] text-slate-500">
+                      Cantidad
+                    </Label>
+                    <Input
+                      className="rounded-xl"
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={d.cantidad}
+                      onChange={(e) => setDet(i, "cantidad", e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-[11px] text-slate-500">
+                      Costo (MXN)
+                    </Label>
+                    <Input
+                      className="rounded-xl"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={d.costo}
+                      onChange={(e) => setDet(i, "costo", e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-[11px] text-slate-500">
+                      Mes requerido
+                    </Label>
+                    <Input
+                      className="rounded-xl"
+                      type="month"
+                      value={d.mesRequerido}
+                      onChange={(e) =>
+                        setDet(i, "mesRequerido", e.target.value)
+                      }
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-[11px] text-slate-500">
+                      Proveedor
+                    </Label>
+                    <Input
+                      className="rounded-xl"
+                      maxLength={100}
+                      placeholder="Opcional"
+                      value={d.proveedor}
+                      onChange={(e) => setDet(i, "proveedor", e.target.value)}
+                    />
+                  </div>
+                  <div className="col-span-2 md:col-span-1 text-right text-sm font-bold text-slate-800 dark:text-slate-100 tabular-nums pb-2">
+                    {moneda.format(
+                      Number(d.cantidad || 0) * Number(d.costo || 0),
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+
+            <div className="flex justify-end items-center gap-2 pt-1 text-xs">
+              <span className="text-slate-500">Subtotal del proyecto:</span>
+              <span className="font-extrabold text-sm text-emerald-700 dark:text-emerald-400 tabular-nums">
+                {moneda.format(subtotal)}
+              </span>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

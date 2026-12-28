@@ -50,11 +50,14 @@ export default function DepartamentoTabla() {
   // Estados de Formulario y Modal Único
   const [modalAbierto, setModalAbierto] = useState(false);
   const [modoModal, setModoModal] = useState("crear"); // "crear" | "editar"
-  const [departamentoSeleccionado, setDepartamentoSeleccionado] = useState(null);
+  const [departamentoSeleccionado, setDepartamentoSeleccionado] =
+    useState(null);
 
   const [formNombre, setFormNombre] = useState("");
   const [coordinadorId, setCoordinadorId] = useState("");
-  const [colaboradoresSeleccionados, setColaboradoresSeleccionados] = useState([]);
+  const [colaboradoresSeleccionados, setColaboradoresSeleccionados] = useState(
+    [],
+  );
   const [nuevoColaboradorId, setNuevoColaboradorId] = useState("");
 
   const [guardando, setGuardando] = useState(false);
@@ -114,11 +117,14 @@ export default function DepartamentoTabla() {
     setModoModal("editar");
     setDepartamentoSeleccionado(departamento);
     setFormNombre(departamento.Nombre || departamento.nombre || "");
-    
+
     // Asignación segura de ID de coordinador
-    const coordId = departamento.coordinador?.Id_usuario || departamento.coordinador?.id || "";
+    const coordId =
+      departamento.coordinador?.Id_usuario ||
+      departamento.coordinador?.id ||
+      "";
     setCoordinadorId(coordId ? String(coordId) : "");
-    
+
     // Asignación inicial de colaboradores existentes
     setColaboradoresSeleccionados(departamento.usuarios || []);
     setErrorGuardar(null);
@@ -129,12 +135,15 @@ export default function DepartamentoTabla() {
   const handleAgregarColaborador = () => {
     if (!nuevoColaboradorId) return;
     const usuario = usuariosDisponibles.find(
-      (u) => String(u.Id_usuario || u.id) === String(nuevoColaboradorId)
+      (u) => String(u.Id_usuario || u.id) === String(nuevoColaboradorId),
     );
 
     const userId = usuario?.Id_usuario || usuario?.id;
 
-    if (usuario && !colaboradoresSeleccionados.some((c) => (c.Id_usuario || c.id) === userId)) {
+    if (
+      usuario &&
+      !colaboradoresSeleccionados.some((c) => (c.Id_usuario || c.id) === userId)
+    ) {
       setColaboradoresSeleccionados([...colaboradoresSeleccionados, usuario]);
     }
     setNuevoColaboradorId("");
@@ -143,75 +152,87 @@ export default function DepartamentoTabla() {
   // Remover Colaborador de la lista temporal
   const handleRemoverColaborador = (idUsuario) => {
     setColaboradoresSeleccionados(
-      colaboradoresSeleccionados.filter((u) => (u.Id_usuario || u.id) !== idUsuario)
+      colaboradoresSeleccionados.filter(
+        (u) => (u.Id_usuario || u.id) !== idUsuario,
+      ),
     );
   };
 
   // Guardar (Crear o Editar)
   const handleGuardar = async () => {
-  if (!formNombre.trim()) {
-    setErrorGuardar("El nombre del departamento es obligatorio.");
-    return;
-  }
-
-  setGuardando(true);
-  setErrorGuardar(null);
-
-  try {
-    const payloadDept = {
-      Nombre: formNombre,
-      Id_Coordinador: coordinadorId ? Number(coordinadorId) : null, // <-- ajustar nombre real del campo
-    };
-
-    let deptId;
-
-    if (modoModal === "crear") {
-      const res = await api.post("/departamento", payloadDept);
-      deptId = res.data.Id_departamento || res.data.id;
-    } else {
-      deptId = departamentoSeleccionado.Id_departamento || departamentoSeleccionado.id;
-      await api.put(`/departamento/${deptId}`, payloadDept);
+    if (!formNombre.trim()) {
+      setErrorGuardar("El nombre del departamento es obligatorio.");
+      return;
     }
 
-    // --- Sincronizar colaboradores (diff entre lo que había y lo que quedó) ---
-    const idsOriginales = (departamentoSeleccionado?.usuarios || []).map(
-      (u) => String(u.Id_usuario || u.id)
-    );
-    const idsNuevos = colaboradoresSeleccionados.map((u) => String(u.Id_usuario || u.id));
+    setGuardando(true);
+    setErrorGuardar(null);
 
-    const agregados = idsNuevos.filter((id) => !idsOriginales.includes(id));
-    const removidos = idsOriginales.filter((id) => !idsNuevos.includes(id));
+    try {
+      const payloadDept = {
+        Nombre: formNombre,
+        Id_Coordinador: coordinadorId ? Number(coordinadorId) : null, // <-- ajustar nombre real del campo
+      };
 
-    const peticionesColaboradores = [
-      ...agregados.map((id) => api.put(`/users/${id}`, { Id_Departamento: deptId })),
-      ...removidos.map((id) => api.put(`/users/${id}`, { Id_Departamento: null })),
-    ];
+      let deptId;
 
-    // Además, asegurar que el coordinador también quede vinculado al depto (si tu regla de negocio lo requiere)
-    if (coordinadorId && !idsNuevos.includes(String(coordinadorId))) {
-      peticionesColaboradores.push(
-        api.put(`/users/${coordinadorId}`, { Id_Departamento: deptId })
+      if (modoModal === "crear") {
+        const res = await api.post("/departamento", payloadDept);
+        deptId = res.data.Id_departamento || res.data.id;
+      } else {
+        deptId =
+          departamentoSeleccionado.Id_departamento ||
+          departamentoSeleccionado.id;
+        await api.put(`/departamento/${deptId}`, payloadDept);
+      }
+
+      // --- Sincronizar colaboradores (diff entre lo que había y lo que quedó) ---
+      const idsOriginales = (departamentoSeleccionado?.usuarios || []).map(
+        (u) => String(u.Id_usuario || u.id),
       );
+      const idsNuevos = colaboradoresSeleccionados.map((u) =>
+        String(u.Id_usuario || u.id),
+      );
+
+      const agregados = idsNuevos.filter((id) => !idsOriginales.includes(id));
+      const removidos = idsOriginales.filter((id) => !idsNuevos.includes(id));
+
+      const peticionesColaboradores = [
+        ...agregados.map((id) =>
+          api.put(`/users/${id}`, { Id_Departamento: deptId }),
+        ),
+        ...removidos.map((id) =>
+          api.put(`/users/${id}`, { Id_Departamento: null }),
+        ),
+      ];
+
+      // Además, asegurar que el coordinador también quede vinculado al depto (si tu regla de negocio lo requiere)
+      if (coordinadorId && !idsNuevos.includes(String(coordinadorId))) {
+        peticionesColaboradores.push(
+          api.put(`/users/${coordinadorId}`, { Id_Departamento: deptId }),
+        );
+      }
+
+      await Promise.all(peticionesColaboradores);
+
+      Swal.fire({
+        title: modoModal === "crear" ? "¡Creado!" : "¡Actualizado!",
+        text: "Los cambios se guardaron correctamente.",
+        icon: "success",
+        timer: 2000,
+        showConfirmButton: false,
+      });
+
+      await Promise.all([fetchDepartamentos(), fetchUsuarios()]);
+      setModalAbierto(false);
+    } catch (err) {
+      setErrorGuardar(
+        "Ocurrió un error al guardar los datos. Inténtalo de nuevo.",
+      );
+    } finally {
+      setGuardando(false);
     }
-
-    await Promise.all(peticionesColaboradores);
-
-    Swal.fire({
-      title: modoModal === "crear" ? "¡Creado!" : "¡Actualizado!",
-      text: "Los cambios se guardaron correctamente.",
-      icon: "success",
-      timer: 2000,
-      showConfirmButton: false,
-    });
-
-    await Promise.all([fetchDepartamentos(), fetchUsuarios()]);
-    setModalAbierto(false);
-  } catch (err) {
-    setErrorGuardar("Ocurrió un error al guardar los datos. Inténtalo de nuevo.");
-  } finally {
-    setGuardando(false);
-  }
-};
+  };
 
   // Eliminar Departamento
   const handleEliminarDepartamento = (id) => {
@@ -229,8 +250,14 @@ export default function DepartamentoTabla() {
         api
           .delete(`/departamento/${id}`)
           .then(() => {
-            setDatos((prev) => prev.filter((d) => (d.Id_departamento || d.id) !== id));
-            Swal.fire("Eliminado", "El departamento ha sido removido.", "success");
+            setDatos((prev) =>
+              prev.filter((d) => (d.Id_departamento || d.id) !== id),
+            );
+            Swal.fire(
+              "Eliminado",
+              "El departamento ha sido removido.",
+              "success",
+            );
           })
           .catch(() => {
             Swal.fire("Error", "No se pudo eliminar el departamento.", "error");
@@ -275,7 +302,10 @@ export default function DepartamentoTabla() {
           </p>
         </div>
 
-        <Button onClick={handleAbrirCrear} className="gap-2 shadow-sm bg-green-600 hover:bg-green-700 text-white">
+        <Button
+          onClick={handleAbrirCrear}
+          className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-lg shadow-emerald-600/20 rounded-full px-5 py-6 flex items-center gap-2 transition-all hover:scale-105 active:scale-95"
+        >
           <Plus className="h-4 w-4" />
           Nuevo Departamento
         </Button>
@@ -319,8 +349,12 @@ export default function DepartamentoTabla() {
               </TableRow>
             ) : datosFiltrados.length > 0 ? (
               datosFiltrados.map((departamento, index) => {
-                const id = departamento.Id_departamento || departamento.id || `dept-${index}`;
-                const activo = departamento.Activo ?? departamento.activo ?? true;
+                const id =
+                  departamento.Id_departamento ||
+                  departamento.id ||
+                  `dept-${index}`;
+                const activo =
+                  departamento.Activo ?? departamento.activo ?? true;
 
                 return (
                   <TableRow
@@ -336,36 +370,52 @@ export default function DepartamentoTabla() {
                       {departamento.coordinador ? (
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-medium">
-                            {departamento.coordinador.Nombre || departamento.coordinador.nombre}{" "}
-                            {departamento.coordinador.APaterno || departamento.coordinador.aPaterno}
+                            {departamento.coordinador.Nombre ||
+                              departamento.coordinador.nombre}{" "}
+                            {departamento.coordinador.APaterno ||
+                              departamento.coordinador.aPaterno}
                           </span>
                         </div>
                       ) : (
-                        <span className="text-xs text-muted-foreground italic">Sin asignar</span>
+                        <span className="text-xs text-muted-foreground italic">
+                          Sin asignar
+                        </span>
                       )}
                     </TableCell>
 
                     <TableCell>
                       {departamento.usuarios?.length > 0 ? (
-                        <Badge variant="secondary" className="gap-1 font-normal">
+                        <Badge
+                          variant="secondary"
+                          className="gap-1 font-normal"
+                        >
                           <Users className="h-3 w-3" />
                           {departamento.usuarios.length}
                         </Badge>
                       ) : (
-                        <span className="text-xs text-muted-foreground italic">Sin asignar</span>
+                        <span className="text-xs text-muted-foreground italic">
+                          Sin asignar
+                        </span>
                       )}
                     </TableCell>
 
                     <TableCell>
                       <Badge
                         variant={activo ? "default" : "destructive"}
-                        className={activo ? "bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/20 border-emerald-200 dark:text-emerald-400" : ""}
+                        className={
+                          activo
+                            ? "bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/20 border-emerald-200 dark:text-emerald-400"
+                            : ""
+                        }
                       >
                         {activo ? "Activo" : "Inactivo"}
                       </Badge>
                     </TableCell>
 
-                    <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
+                    <TableCell
+                      className="text-right"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <div className="flex justify-end gap-1">
                         <Button
                           variant="ghost"
@@ -390,7 +440,10 @@ export default function DepartamentoTabla() {
               })
             ) : (
               <TableRow>
-                <TableCell colSpan={6} className="h-32 text-center text-muted-foreground">
+                <TableCell
+                  colSpan={6}
+                  className="h-32 text-center text-muted-foreground"
+                >
                   No se encontraron resultados para la búsqueda.
                 </TableCell>
               </TableRow>
@@ -404,7 +457,9 @@ export default function DepartamentoTabla() {
         <DialogContent className="sm:max-w-[550px] bg-white">
           <DialogHeader>
             <DialogTitle>
-              {modoModal === "crear" ? "Crear Nuevo Departamento" : "Editar Departamento"}
+              {modoModal === "crear"
+                ? "Crear Nuevo Departamento"
+                : "Editar Departamento"}
             </DialogTitle>
             <DialogDescription>
               {modoModal === "crear"
@@ -435,7 +490,9 @@ export default function DepartamentoTabla() {
 
             {/* Selector de Coordinador */}
             <div className="grid gap-1.5">
-              <label className="text-sm font-medium">Coordinador Asignado</label>
+              <label className="text-sm font-medium">
+                Coordinador Asignado
+              </label>
               <Select
                 value={coordinadorId ? String(coordinadorId) : ""}
                 onValueChange={(val) => setCoordinadorId(val)}
@@ -448,7 +505,8 @@ export default function DepartamentoTabla() {
                     const uId = u.Id_usuario || u.id || `user-select-${idx}`;
                     return (
                       <SelectItem key={uId} value={String(uId)}>
-                        {u.Nombre || u.nombre} {u.APaterno || u.aPaterno} {u.AMaterno || u.aMaterno || ""}
+                        {u.Nombre || u.nombre} {u.APaterno || u.aPaterno}{" "}
+                        {u.AMaterno || u.aMaterno || ""}
                       </SelectItem>
                     );
                   })}
@@ -458,7 +516,9 @@ export default function DepartamentoTabla() {
 
             {/* Asignación de Colaboradores */}
             <div className="grid gap-2 border-t pt-3 mt-2">
-              <label className="text-sm font-medium">Colaboradores Asignados</label>
+              <label className="text-sm font-medium">
+                Colaboradores Asignados
+              </label>
 
               {/* Selector para agregar nuevo colaborador */}
               <div className="flex gap-2">
@@ -474,11 +534,14 @@ export default function DepartamentoTabla() {
                       .filter(
                         (u) =>
                           !colaboradoresSeleccionados.some(
-                            (c) => String(c.Id_usuario || c.id) === String(u.Id_usuario || u.id)
-                          )
+                            (c) =>
+                              String(c.Id_usuario || c.id) ===
+                              String(u.Id_usuario || u.id),
+                          ),
                       )
                       .map((u, idx) => {
-                        const uId = u.Id_usuario || u.id || `colab-select-${idx}`;
+                        const uId =
+                          u.Id_usuario || u.id || `colab-select-${idx}`;
                         return (
                           <SelectItem key={uId} value={String(uId)}>
                             {u.Nombre || u.nombre} {u.APaterno || u.aPaterno}
@@ -503,7 +566,8 @@ export default function DepartamentoTabla() {
               <div className="mt-2 max-h-40 overflow-y-auto border rounded-md divide-y bg-slate-50/50 dark:bg-slate-900/50">
                 {colaboradoresSeleccionados.length > 0 ? (
                   colaboradoresSeleccionados.map((usuario, index) => {
-                    const uId = usuario.Id_usuario || usuario.id || `colab-${index}`;
+                    const uId =
+                      usuario.Id_usuario || usuario.id || `colab-${index}`;
                     const nombre = usuario.Nombre || usuario.nombre || "";
                     const aPaterno = usuario.APaterno || usuario.aPaterno || "";
 

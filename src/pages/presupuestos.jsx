@@ -534,7 +534,7 @@ function PresupuestosManager() {
 
         <Button
           onClick={handleAbrirCrear}
-          className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-lg shadow-emerald-600/20 rounded-xl px-5 py-6 flex items-center gap-2 transition-all hover:scale-105 active:scale-95"
+          className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-lg shadow-emerald-600/20 rounded-full px-5 py-6 flex items-center gap-2 transition-all hover:scale-105 active:scale-95"
         >
           <svg
             xmlns="http://www.w3.org/2000/svg"

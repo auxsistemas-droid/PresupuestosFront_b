@@ -222,7 +222,7 @@ function CategoriaGastoTabla() {
               <HoverCardTrigger asChild>
                 <button
                   onClick={handleAbrirModalCrear}
-                  className="flex items-center justify-center rounded-full p-2 shadow-md transition-all duration-200 hover:scale-110 hover:bg-neutral-200 active:scale-95 text-neutral-700 dark:text-neutral-300"
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-lg shadow-emerald-600/20 rounded-full px-3 py-3 flex items-center gap-2 transition-all hover:scale-105 active:scale-95"
                 >
                   <svg
                     xmlns="http://www.w3.org/2000/svg"
@@ -241,6 +241,7 @@ function CategoriaGastoTabla() {
                     <path d="M9 12h6" />
                     <path d="M12 9v6" />
                   </svg>
+                  Agregar Categoría
                 </button>
               </HoverCardTrigger>
 

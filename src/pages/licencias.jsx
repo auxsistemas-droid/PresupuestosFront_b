@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Swal from "sweetalert2";
 import {
   Bell,
@@ -53,6 +53,12 @@ const COLORES = {
 const selectClass =
   "w-full h-10 rounded-md border border-slate-200 bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-sky-600";
 
+const RECORDATORIOS_DEFAULT = {
+  60: true,
+  30: true,
+  7: true,
+};
+
 const FORM_VACIO = {
   IdTipo: "",
   IdDepartamento: "",
@@ -66,81 +72,290 @@ const FORM_VACIO = {
   Observaciones: "",
 };
 
+const Toast = Swal.mixin({
+  toast: true,
+  position: "top-end",
+  showConfirmButton: false,
+  timer: 3000,
+  timerProgressBar: true,
+});
+
 // ---- Helpers ----
+const extraerLista = (data) => {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.data)) return data.data;
+  return [];
+};
+
 const mensajeError = (err, fb) => {
-  const m = err.response?.data?.message;
-  return Array.isArray(m) ? m.join("\n") : m || fb;
+  const m = err?.response?.data?.message;
+  if (Array.isArray(m)) return m.join("\n");
+  if (typeof m === "string" && m.trim()) return m;
+  return err?.response?.data?.error || fb;
+};
+
+const normalizarTexto = (s) =>
+  String(s || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+
+const isoFecha = (valor) => {
+  if (!valor) return "";
+  const match = String(valor).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return "";
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const check = new Date(y, m - 1, d);
+  if (
+    check.getFullYear() !== y ||
+    check.getMonth() !== m - 1 ||
+    check.getDate() !== d
+  ) {
+    return "";
+  }
+  return `${match[1]}-${match[2]}-${match[3]}`;
+};
+
+const hoyUTC = () => {
+  const h = new Date();
+  return Date.UTC(h.getFullYear(), h.getMonth(), h.getDate());
+};
+
+const isoAUTC = (iso) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return Date.UTC(y, m - 1, d);
 };
 
 const diasHasta = (fechaStr) => {
-  if (!fechaStr) return null;
-  const hoy = new Date();
-  const base = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
-  const fin = new Date(`${fechaStr.slice(0, 10)}T00:00:00`);
-  return Math.round((fin - base) / 86400000);
+  const finISO = isoFecha(fechaStr);
+  if (!finISO) return null;
+  return Math.round((isoAUTC(finISO) - hoyUTC()) / 86400000);
 };
 
-const fmtFecha = (s) =>
-  s
-    ? new Date(`${s.slice(0, 10)}T00:00:00`).toLocaleDateString("es-MX", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      })
-    : "Sin fecha";
+const fmtFecha = (s) => {
+  const iso = isoFecha(s);
+  if (!iso) return "Sin fecha";
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("es-MX", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+};
 
-const totalItem = (it) => Number(it.Cantidad || 1) * Number(it.Costo || 0);
+const totalItem = (it) => {
+  const cantidad = Number(it?.Cantidad ?? 1);
+  const costo = Number(it?.Costo ?? 0);
+  if (!Number.isFinite(cantidad) || !Number.isFinite(costo)) return 0;
+  return cantidad * costo;
+};
+
+const leerRecordatorios = (key) => {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return RECORDATORIOS_DEFAULT;
+    const parsed = JSON.parse(raw);
+    return {
+      60: typeof parsed?.[60] === "boolean" ? parsed[60] : true,
+      30: typeof parsed?.[30] === "boolean" ? parsed[30] : true,
+      7: typeof parsed?.[7] === "boolean" ? parsed[7] : true,
+    };
+  } catch {
+    return RECORDATORIOS_DEFAULT;
+  }
+};
 
 // ============================================================================
 // COMPONENTE PRINCIPAL
 // ============================================================================
 export default function RenovacionLicencias() {
   const { user } = useAuth();
+  const storageKey = `licencias_recordatorios_${user?.Id_Usuario ?? user?.id ?? "default"}`;
+
   const [licencias, setLicencias] = useState([]);
   const [tipos, setTipos] = useState([]);
   const [departamentos, setDepartamentos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busqueda, setBusqueda] = useState("");
-  const [recordatorios, setRecordatorios] = useState({
-    60: true,
-    30: true,
-    7: true,
-  });
+  const [recordatorios, setRecordatorios] = useState(() =>
+    leerRecordatorios(storageKey),
+  );
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [swalAbierto, setSwalAbierto] = useState(false);
   const [editando, setEditando] = useState(null); // null = crear, objeto = renovar/editar
+  const [eliminando, setEliminando] = useState(false);
 
+  const alertaInicialMostrada = useRef(false);
   const anioActual = new Date().getFullYear();
 
-  const cargarLicencias = () => {
-    setLoading(true);
-    api
-      .get("/licencias")
-      .then((res) => setLicencias(res.data))
-      .catch((err) => {
-        if (err.response?.status !== 401) {
-          Swal.fire(
-            "Error",
-            mensajeError(err, "No se pudieron cargar las licencias"),
-            "error",
-          );
-        }
-      })
-      .finally(() => setLoading(false));
-  };
+  useEffect(() => {
+    setRecordatorios(leerRecordatorios(storageKey));
+  }, [storageKey]);
+
+  const mostrarSwal = useCallback(async (options) => {
+    setSwalAbierto(true);
+    await new Promise((r) => setTimeout(r, 50));
+    try {
+      return await Swal.fire(options);
+    } finally {
+      setSwalAbierto(false);
+    }
+  }, []);
+
+  const cargarLicencias = useCallback(async ({ silencioso = false } = {}) => {
+    if (!silencioso) setLoading(true);
+    try {
+      const res = await api.get("/licencias");
+      setLicencias(extraerLista(res.data));
+    } catch (err) {
+      if (err?.response?.status !== 401) {
+        Swal.fire(
+          "Error",
+          mensajeError(err, "No se pudieron cargar las licencias"),
+          "error",
+        );
+      }
+    } finally {
+      if (!silencioso) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
+    let activo = true;
     cargarLicencias();
-    api.get("/licencias/tipos").then((r) => setTipos(r.data));
-    api.get("/departamento").then((r) => setDepartamentos(r.data));
-  }, []);
+
+    api
+      .get("/licencias/tipos")
+      .then((r) => {
+        if (!activo) return;
+        setTipos(
+          extraerLista(r.data).sort((a, b) =>
+            String(a?.Nombre || "").localeCompare(
+              String(b?.Nombre || ""),
+              "es",
+            ),
+          ),
+        );
+      })
+      .catch((err) => {
+        if (activo && err?.response?.status !== 401) {
+          Toast.fire({
+            icon: "error",
+            title: mensajeError(err, "No se pudieron cargar los tipos"),
+          });
+        }
+      });
+
+    api
+      .get("/departamento")
+      .then((r) => {
+        if (!activo) return;
+        setDepartamentos(
+          extraerLista(r.data).sort((a, b) =>
+            String(a?.Nombre || "").localeCompare(
+              String(b?.Nombre || ""),
+              "es",
+            ),
+          ),
+        );
+      })
+      .catch((err) => {
+        if (activo && err?.response?.status !== 401) {
+          Toast.fire({
+            icon: "error",
+            title: mensajeError(err, "No se pudieron cargar los departamentos"),
+          });
+        }
+      });
+
+    return () => {
+      activo = false;
+    };
+  }, [cargarLicencias]);
+
+  useEffect(() => {
+    if (loading || alertaInicialMostrada.current || licencias.length === 0) {
+      return;
+    }
+    alertaInicialMostrada.current = true;
+
+    const umbralesActivos = [7, 30, 60].filter((d) => recordatorios[d]);
+    if (umbralesActivos.length === 0) return;
+
+    const mayorUmbral = Math.max(...umbralesActivos);
+    const proximas = licencias.filter((l) => {
+      const d = diasHasta(l.FechaFin);
+      return d !== null && d >= 0 && d <= mayorUmbral;
+    });
+
+    if (proximas.length > 0) {
+      Toast.fire({
+        icon: "info",
+        title: `${proximas.length} ${proximas.length === 1 ? "licencia vence" : "licencias vencen"} en los próximos ${mayorUmbral} días`,
+      });
+    }
+  }, [loading, licencias, recordatorios]);
+
+  const toggleRecordatorio = (dias) => {
+    setRecordatorios((prev) => {
+      const activo = !prev[dias];
+      const next = { ...prev, [dias]: activo };
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // Ignorar si localStorage no está disponible
+      }
+
+      if (activo) {
+        const coincidencias = licencias.filter((l) => {
+          const d = diasHasta(l.FechaFin);
+          return d !== null && d >= 0 && d <= dias;
+        }).length;
+
+        if (coincidencias > 0) {
+          Toast.fire({
+            icon: "info",
+            title: `${coincidencias} ${coincidencias === 1 ? "licencia vence" : "licencias vencen"} en ${dias} días o menos`,
+          });
+        }
+      }
+
+      return next;
+    });
+  };
+
+  const { tiposPorId, deptosPorId } = useMemo(() => {
+    const tMap = {};
+    tipos.forEach((t) => {
+      tMap[String(t.IdTipo)] = t.Nombre;
+    });
+    const dMap = {};
+    departamentos.forEach((d) => {
+      dMap[String(d.Id_departamento)] = d.Nombre;
+    });
+    return { tiposPorId: tMap, deptosPorId: dMap };
+  }, [tipos, departamentos]);
 
   // Enriquecer con días restantes, filtrar y agrupar
   const { grupos, proximo, gastoAnio, conCostoAnio } = useMemo(() => {
-    const q = busqueda.trim().toLowerCase();
+    const q = normalizarTexto(busqueda);
     const conDias = licencias.map((l) => ({
       ...l,
       dias: diasHasta(l.FechaFin),
+      tipo: l.tipo?.Nombre
+        ? l.tipo
+        : tiposPorId[String(l.IdTipo)]
+          ? { Nombre: tiposPorId[String(l.IdTipo)] }
+          : l.tipo,
+      departamento: l.departamento?.Nombre
+        ? l.departamento
+        : deptosPorId[String(l.IdDepartamento)]
+          ? { Nombre: deptosPorId[String(l.IdDepartamento)] }
+          : l.departamento,
     }));
 
     const filtradas = conDias
@@ -151,11 +366,12 @@ export default function RenovacionLicencias() {
               l.Nombre,
               l.Proveedor,
               l.Referencia,
+              l.Observaciones,
               l.tipo?.Nombre,
               l.departamento?.Nombre,
             ]
               .filter(Boolean)
-              .some((v) => v.toLowerCase().includes(q)),
+              .some((v) => normalizarTexto(v).includes(q)),
       )
       .sort((a, b) => (a.dias ?? 99999) - (b.dias ?? 99999));
 
@@ -197,7 +413,7 @@ export default function RenovacionLicencias() {
       null;
 
     const delAnio = conDias.filter((l) =>
-      l.FechaFin?.startsWith(`${anioActual}-`),
+      isoFecha(l.FechaFin).startsWith(`${anioActual}-`),
     );
     const gasto = delAnio.reduce((acc, l) => acc + totalItem(l), 0);
     const cantCosto = delAnio.filter((l) => totalItem(l) > 0).length;
@@ -208,7 +424,7 @@ export default function RenovacionLicencias() {
       gastoAnio: gasto,
       conCostoAnio: cantCosto,
     };
-  }, [licencias, busqueda, anioActual]);
+  }, [licencias, busqueda, anioActual, tiposPorId, deptosPorId]);
 
   const abrirCrear = () => {
     setEditando(null);
@@ -220,37 +436,60 @@ export default function RenovacionLicencias() {
     setModalOpen(true);
   };
 
-  const handleEliminar = (item) => {
-    Swal.fire({
-      title: "¿Eliminar registro?",
-      text: `Se eliminará "${item.Nombre}".`,
-      icon: "warning",
-      showCancelButton: true,
-      confirmButtonText: "Sí, eliminar",
-      cancelButtonText: "Cancelar",
-      confirmButtonColor: "#e11d48",
-    }).then((r) => {
+  const handleEliminar = async (item) => {
+    if (eliminando) return;
+    setSwalAbierto(true);
+    await new Promise((r) => setTimeout(r, 50));
+
+    try {
+      const r = await Swal.fire({
+        title: "¿Eliminar registro?",
+        text: `Se eliminará "${item.Nombre}".`,
+        icon: "warning",
+        showCancelButton: true,
+        confirmButtonText: "Sí, eliminar",
+        cancelButtonText: "Cancelar",
+        confirmButtonColor: "#e11d48",
+      });
+
       if (!r.isConfirmed) return;
-      api
-        .delete(`/licencias/${item.IdGasto}`)
-        .then(() => {
-          setModalOpen(false);
-          Swal.fire("Eliminado", "Registro eliminado correctamente", "success");
-          cargarLicencias();
-        })
-        .catch((err) =>
-          Swal.fire("Error", mensajeError(err, "No se pudo eliminar"), "error"),
-        );
+
+      setEliminando(true);
+      await api.delete(`/licencias/${item.IdGasto}`);
+      setModalOpen(false);
+      setLicencias((prev) => prev.filter((l) => l.IdGasto !== item.IdGasto));
+      Swal.fire("Eliminado", "Registro eliminado correctamente", "success");
+      cargarLicencias({ silencioso: true });
+    } catch (err) {
+      await Swal.fire(
+        "Error",
+        mensajeError(err, "No se pudo eliminar"),
+        "error",
+      );
+    } finally {
+      setEliminando(false);
+      setSwalAbierto(false);
+    }
+  };
+
+  const handleTipoCreado = (nuevo) => {
+    setTipos((prev) => {
+      if (prev.some((t) => String(t.IdTipo) === String(nuevo.IdTipo))) {
+        return prev;
+      }
+      return [...prev, nuevo].sort((a, b) =>
+        String(a?.Nombre || "").localeCompare(String(b?.Nombre || ""), "es"),
+      );
     });
   };
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800">
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-9">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-sky-700 text-white">
-              <KeyRound size={18} />
+              <KeyRound size={17} />
             </div>
             <h1 className="text-lg font-semibold text-slate-900">
               Renovación de licencias
@@ -258,7 +497,7 @@ export default function RenovacionLicencias() {
           </div>
           <button
             onClick={abrirCrear}
-            className="flex items-center gap-2 rounded-lg bg-sky-700 px-4 py-2 text-sm font-medium text-white hover:bg-sky-800 focus:outline-none focus:ring-2 focus:ring-sky-600 focus:ring-offset-2"
+            className="bg-sky-800 hover:bg-indigo-900 text-white font-semibold shadow-lg shadow-indigo-600/20 rounded-full px-3 py-3 flex items-center gap-2 transition-all hover:scale-105 active:scale-95"
           >
             <Plus size={16} /> Agregar licencia
           </button>
@@ -350,9 +589,7 @@ export default function RenovacionLicencias() {
                     <span>{d} días antes</span>
                     <button
                       type="button"
-                      onClick={() =>
-                        setRecordatorios((r) => ({ ...r, [d]: !r[d] }))
-                      }
+                      onClick={() => toggleRecordatorio(d)}
                       className={`h-5 w-9 rounded-full p-0.5 transition-colors ${activo ? "bg-sky-700" : "bg-slate-300"}`}
                     >
                       <span
@@ -387,17 +624,16 @@ export default function RenovacionLicencias() {
 
       <ModalLicencia
         open={modalOpen}
+        pausado={swalAbierto}
         onOpenChange={setModalOpen}
         editando={editando}
+        eliminando={eliminando}
         tipos={tipos}
         departamentos={departamentos}
         deptoDefault={user?.Id_Departamento ?? ""}
-        onTipoCreado={(nuevo) =>
-          setTipos((prev) =>
-            [...prev, nuevo].sort((a, b) => a.Nombre.localeCompare(b.Nombre)),
-          )
-        }
-        onGuardado={cargarLicencias}
+        mostrarSwal={mostrarSwal}
+        onTipoCreado={handleTipoCreado}
+        onGuardado={() => cargarLicencias({ silencioso: true })}
         onEliminar={handleEliminar}
       />
     </div>
@@ -409,12 +645,22 @@ export default function RenovacionLicencias() {
 // ============================================================================
 function Fila({ item, tono, onRenovar }) {
   const c = COLORES[tono];
-  const progreso =
-    item.dias === null
-      ? 0
-      : item.dias < 0
-        ? 100
-        : Math.max(6, 100 - Math.min(item.dias, 180) / 1.8);
+  const iniISO = isoFecha(item.FechaInicio);
+  const finISO = isoFecha(item.FechaFin);
+
+  let progreso = 0;
+  if (item.dias === null) {
+    progreso = 0;
+  } else if (item.dias <= 0) {
+    progreso = 100;
+  } else if (iniISO && finISO && finISO > iniISO) {
+    const total = isoAUTC(finISO) - isoAUTC(iniISO);
+    const transcurrido = hoyUTC() - isoAUTC(iniISO);
+    progreso = Math.min(100, Math.max(6, (transcurrido / total) * 100));
+  } else {
+    progreso = Math.max(6, 100 - Math.min(item.dias, 180) / 1.8);
+  }
+
   const importe = totalItem(item);
 
   return (
@@ -470,11 +716,14 @@ function Fila({ item, tono, onRenovar }) {
 // ============================================================================
 function ModalLicencia({
   open,
+  pausado,
   onOpenChange,
   editando,
+  eliminando,
   tipos,
   departamentos,
   deptoDefault,
+  mostrarSwal,
   onTipoCreado,
   onGuardado,
   onEliminar,
@@ -493,9 +742,12 @@ function ModalLicencia({
             Referencia: editando.Referencia ?? "",
             Proveedor: editando.Proveedor ?? "",
             Cantidad: editando.Cantidad ?? 1,
-            Costo: editando.Costo ?? "",
-            FechaInicio: editando.FechaInicio?.slice(0, 10) ?? "",
-            FechaFin: editando.FechaFin?.slice(0, 10) ?? "",
+            Costo:
+              editando.Costo !== null && editando.Costo !== undefined
+                ? String(editando.Costo)
+                : "",
+            FechaInicio: isoFecha(editando.FechaInicio),
+            FechaFin: isoFecha(editando.FechaFin),
             Observaciones: editando.Observaciones ?? "",
           }
         : { ...FORM_VACIO, IdDepartamento: String(deptoDefault || "") },
@@ -504,8 +756,15 @@ function ModalLicencia({
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
+  const handleOpenChange = (nextOpen) => {
+    if (pausado || saving || eliminando) return;
+    onOpenChange(nextOpen);
+  };
+
   const crearNuevoTipo = async () => {
-    const { value: nombre } = await Swal.fire({
+    if (saving || eliminando) return;
+
+    const { value: nombre } = await mostrarSwal({
       title: "Nuevo tipo de gasto / licencia",
       input: "text",
       inputPlaceholder: "Ej. Licencia, Dominio, Servicio, Predial...",
@@ -513,75 +772,121 @@ function ModalLicencia({
       confirmButtonText: "Guardar",
       cancelButtonText: "Cancelar",
     });
-    if (!nombre?.trim()) return;
 
-    api
-      .post("/licencias/tipos", { Nombre: nombre.trim() })
-      .then((res) => {
-        onTipoCreado(res.data);
-        set("IdTipo", String(res.data.IdTipo));
-      })
-      .catch((err) =>
-        Swal.fire(
-          "Error",
-          mensajeError(err, "No se pudo crear el tipo"),
-          "error",
-        ),
-      );
+    const limpio = nombre?.trim();
+    if (!limpio) return;
+
+    const existente = tipos.find(
+      (t) => normalizarTexto(t.Nombre) === normalizarTexto(limpio),
+    );
+    if (existente) {
+      set("IdTipo", String(existente.IdTipo));
+      return;
+    }
+
+    try {
+      const res = await api.post("/licencias/tipos", { Nombre: limpio });
+      const nuevo = res.data?.data ?? res.data;
+      if (nuevo?.IdTipo !== undefined) {
+        onTipoCreado(nuevo);
+        set("IdTipo", String(nuevo.IdTipo));
+      }
+    } catch (err) {
+      await mostrarSwal({
+        title: "Error",
+        text: mensajeError(err, "No se pudo crear el tipo"),
+        icon: "error",
+      });
+    }
   };
 
-  const handleGuardar = () => {
-    if (!form.IdTipo || !form.IdDepartamento || !form.Nombre.trim()) {
-      return Swal.fire(
-        "Faltan datos",
-        "Tipo, departamento y nombre son obligatorios",
-        "warning",
-      );
+  const handleGuardar = async () => {
+    if (saving || eliminando) return;
+
+    const nombreLimpio = form.Nombre.trim();
+    const cantidadNum = Number(form.Cantidad);
+    const costoNum = form.Costo === "" ? 0 : Number(form.Costo);
+
+    if (!form.IdTipo || !form.IdDepartamento || !nombreLimpio) {
+      await mostrarSwal({
+        title: "Faltan datos",
+        text: "Tipo, departamento y nombre son obligatorios",
+        icon: "warning",
+      });
+      return;
+    }
+    if (!Number.isInteger(cantidadNum) || cantidadNum < 1) {
+      await mostrarSwal({
+        title: "Cantidad inválida",
+        text: "La cantidad debe ser un entero mayor o igual a 1",
+        icon: "warning",
+      });
+      return;
+    }
+    if (!Number.isFinite(costoNum) || costoNum < 0) {
+      await mostrarSwal({
+        title: "Costo inválido",
+        text: "El costo unitario debe ser un número mayor o igual a 0",
+        icon: "warning",
+      });
+      return;
     }
     if (form.FechaInicio && form.FechaFin && form.FechaFin < form.FechaInicio) {
-      return Swal.fire(
-        "Fechas inválidas",
-        "La fecha fin no puede ser menor a la fecha inicio",
-        "warning",
-      );
+      await mostrarSwal({
+        title: "Fechas inválidas",
+        text: "La fecha fin no puede ser menor a la fecha inicio",
+        icon: "warning",
+      });
+      return;
     }
+
+    const opcional = (campo, valor) => {
+      const limpio = typeof valor === "string" ? valor.trim() : valor;
+      if (limpio) return limpio;
+      if (editando && editando[campo]) return null;
+      return undefined;
+    };
 
     const payload = {
       IdTipo: Number(form.IdTipo),
       IdDepartamento: Number(form.IdDepartamento),
-      Nombre: form.Nombre.trim(),
-      Referencia: form.Referencia.trim() || undefined,
-      Proveedor: form.Proveedor.trim() || undefined,
-      Cantidad: Number(form.Cantidad),
-      Costo: Number(form.Costo || 0),
-      FechaInicio: form.FechaInicio || undefined,
-      FechaFin: form.FechaFin || undefined,
-      Observaciones: form.Observaciones.trim() || undefined,
+      Nombre: nombreLimpio,
+      Referencia: opcional("Referencia", form.Referencia),
+      Proveedor: opcional("Proveedor", form.Proveedor),
+      Cantidad: cantidadNum,
+      Costo: costoNum,
+      FechaInicio: opcional("FechaInicio", form.FechaInicio),
+      FechaFin: opcional("FechaFin", form.FechaFin),
+      Observaciones: opcional("Observaciones", form.Observaciones),
     };
 
     setSaving(true);
-    const req = editando
-      ? api.patch(`/licencias/${editando.IdGasto}`, payload)
-      : api.post("/licencias", payload);
-
-    req
-      .then(() => {
-        onOpenChange(false);
-        Swal.fire(
-          "Guardado",
-          editando ? "Licencia actualizada" : "Licencia registrada",
-          "success",
-        );
-        onGuardado();
-      })
-      .catch((err) =>
-        Swal.fire("Error", mensajeError(err, "No se pudo guardar"), "error"),
-      )
-      .finally(() => setSaving(false));
+    try {
+      if (editando) {
+        await api.patch(`/licencias/${editando.IdGasto}`, payload);
+      } else {
+        await api.post("/licencias", payload);
+      }
+      onOpenChange(false);
+      Swal.fire(
+        "Guardado",
+        editando ? "Licencia actualizada" : "Licencia registrada",
+        "success",
+      );
+      onGuardado();
+    } catch (err) {
+      await mostrarSwal({
+        title: "Error",
+        text: mensajeError(err, "No se pudo guardar"),
+        icon: "error",
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open && !pausado} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto bg-white">
         <DialogHeader>
           <DialogTitle>
@@ -715,7 +1020,8 @@ function ModalLicencia({
           <span className="text-slate-500 mr-2">Importe total:</span>
           <strong className="tabular-nums text-slate-900">
             {moneda.format(
-              Number(form.Cantidad || 0) * Number(form.Costo || 0),
+              Math.max(0, Number(form.Cantidad) || 0) *
+                Math.max(0, Number(form.Costo) || 0),
             )}
           </strong>
         </div>
@@ -726,6 +1032,7 @@ function ModalLicencia({
               <Button
                 type="button"
                 variant="ghost"
+                disabled={saving || eliminando}
                 className="text-rose-600 hover:text-rose-700 hover:bg-rose-50"
                 onClick={() => onEliminar(editando)}
               >
@@ -734,12 +1041,16 @@ function ModalLicencia({
             )}
           </div>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
+            <Button
+              variant="outline"
+              disabled={saving || eliminando}
+              onClick={() => handleOpenChange(false)}
+            >
               Cancelar
             </Button>
             <Button
               onClick={handleGuardar}
-              disabled={saving}
+              disabled={saving || eliminando}
               className="bg-sky-700 hover:bg-sky-800 text-white"
             >
               {saving
